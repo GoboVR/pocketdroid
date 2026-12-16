@@ -3,7 +3,7 @@
 
 use crate::backend::{ProgressEvent, ProgressSink};
 use crate::config::Store;
-use crate::download::{download, sha1_file, sha256_file, DownloadSpec};
+use crate::download::{sha1_file, sha256_file, DownloadSpec};
 use crate::error::{PdError, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;

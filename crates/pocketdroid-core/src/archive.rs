@@ -71,7 +71,8 @@ pub fn extract_zip_safely(zip_path: &Path, dest: &Path, max_total: u64) -> Resul
             }
         }
         // Build the target path from safe components only.
-        let rel = Path::new(&raw_name.replace('\\', "/"));
+        let normalized = raw_name.replace('\\', "/");
+        let rel = Path::new(&normalized);
         let mut target = dest_root.clone();
         for comp in rel.components() {
             match comp {

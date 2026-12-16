@@ -397,6 +397,7 @@ fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) ->
     } else {
         println!("The Android window will open. First boot can take a few minutes.");
     }
+    println!("On the first start, finish the Android welcome screen once. Until you do, Android limits PC tools (adb).");
     Ok(())
 }
 
@@ -415,11 +416,21 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
                 if let Some(adb_bin) = adb::find_adb(&backend.store) {
                     let serial = format!("127.0.0.1:{port}");
                     adb::adb_connect(&adb_bin, &serial);
-                    let (ok, out, _) =
+                    let (ok, out, err) =
                         adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "sys.boot_completed".into()])?;
                     let booted = ok && out.trim() == "1";
-                    let (_, ver, _) = adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "ro.build.version.release".into()])?;
-                    android = json!({"adb_connected": ok, "boot_completed": booted, "android_version": ver.trim()});
+                    let setup_required = !ok && is_android_setup_block(err.trim());
+                    let (_, ver, _) = if ok {
+                        adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "ro.build.version.release".into()])?
+                    } else {
+                        (false, String::new(), String::new())
+                    };
+                    android = json!({
+                        "adb_connected": ok,
+                        "boot_completed": booted,
+                        "setup_required": setup_required,
+                        "android_version": ver.trim()
+                    });
                 }
             }
         }
@@ -448,6 +459,9 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
                 }
                 if let Some(b) = android.get("boot_completed").and_then(|b| b.as_bool()) {
                     println!("Booted:    {}", if b { "yes" } else { "still starting (first boot can take a few minutes)" });
+                }
+                if android.get("setup_required").and_then(|b| b.as_bool()) == Some(true) {
+                    println!("Setup:     finish the Android welcome screen in the window once, then PC tools (adb) work.");
                 }
             }
         }
@@ -615,11 +629,34 @@ fn cmd_adb_like(backend: &VmBackend, instance: &str, kind: AdbKind, json: bool) 
         eprint!("{err}");
     }
     if !ok {
-        return Err(PdError::new("adb_error", "adb command failed.")
-            .with_fix("Is the instance still booting? Try `pocketdroid status` and wait a minute.")
-            .with_details(err.trim().to_string()));
+        return Err(adb_failure(&name, &err));
     }
     Ok(())
+}
+
+fn is_android_setup_block(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("closed") || e.contains("tradein") || e.contains("offline") && e.contains("closed")
+}
+
+/// Plain-language error for a failed adb call, with the first-time setup hint when relevant.
+fn adb_failure(name: &str, err: &str) -> PdError {
+    if is_android_setup_block(err) {
+        return PdError::new(
+            "android_setup",
+            format!("\"{name}\" is still on its Android welcome screen, so Android blocks PC tools for now."),
+        )
+        .with_fix("Open the instance window and finish the Android welcome screen once (you can skip Google and Wi-Fi). After that, Pocketdroid tools work. On a PC with no screen, this needs the GUI or a remote desktop.")
+        .with_details(err.trim().to_string());
+    }
+    if err.to_ascii_lowercase().contains("offline") || err.to_ascii_lowercase().contains("not found") {
+        return PdError::new("adb_error", format!("Pocketdroid cannot reach \"{name}\" yet."))
+            .with_fix("Android may still be starting. Wait a minute and check `pocketdroid status`.")
+            .with_details(err.trim().to_string());
+    }
+    PdError::new("adb_error", "adb command failed.")
+        .with_fix("Is the instance still booting? Try `pocketdroid status` and wait a minute.")
+        .with_details(err.trim().to_string())
 }
 
 fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> Result<()> {
@@ -667,6 +704,9 @@ fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> 
         Ok(())
     } else {
         let reason = format!("{}{}", out, err);
+        if is_android_setup_block(&reason) {
+            return Err(adb_failure(&name, &reason));
+        }
         Err(PdError::new(
             "adb_error",
             "Android did not install that app.",
