@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! QEMU discovery and argument building. Pure functions so they are easy to test.
+
+use pocketdroid_core::error::{PdError, Result};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuMode {
+    Auto,
+    Hardware,
+    Software,
+}
+
+impl GpuMode {
+    pub fn parse(s: &str) -> GpuMode {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hardware" | "hw" | "gl" => GpuMode::Hardware,
+            "software" | "sw" => GpuMode::Software,
+            _ => GpuMode::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchSpec {
+    pub qemu_bin: PathBuf,
+    pub marker: String,
+    pub arch: String,
+    pub accel: String,
+    pub ram_mb: u32,
+    pub cpus: u32,
+    pub system_disk: PathBuf,
+    pub userdata_disk: PathBuf,
+    pub efi_vars: PathBuf,
+    pub ovmf_code: PathBuf,
+    pub adb_port: u16,
+    pub fastboot_port: u16,
+    pub qmp_port: u16,
+    pub headless: bool,
+    pub gpu: GpuMode,
+    pub serial_log: PathBuf,
+    pub pid_file: PathBuf,
+    pub daemonize: bool,
+}
+
+/// What GPU device and display backend the spec will use.
+pub fn gpu_choice(gpu: GpuMode, headless: bool) -> (&'static str, Vec<String>) {
+    // Phase 1: Auto behaves like Software (2D virtio-gpu, software rendering inside Android).
+    let hardware = matches!(gpu, GpuMode::Hardware);
+    let device = if hardware {
+        "virtio-gpu-gl-pci"
+    } else {
+        "virtio-gpu-pci"
+    };
+    let display = if headless {
+        vec!["-display".into(), "none".into()]
+    } else if hardware {
+        vec!["-display".into(), "sdl,gl=on".into()]
+    } else {
+        vec!["-display".into(), "sdl,gl=off".into()]
+    };
+    (device, display)
+}
+
+pub fn build_args(s: &LaunchSpec) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    let mut push = |items: &[&str]| {
+        for i in items {
+            a.push((*i).to_string());
+        }
+    };
+    let mut push_owned = |items: Vec<String>| a.extend(items);
+
+    push(&["-name", &format!("pocketdroid-{}", s.marker)]);
+    if s.arch == "arm64" {
+        if s.machine_is_virt_kvm() {
+            push(&["-machine", "virt,gic-version=3,highmem=off"]);
+        } else {
+            push(&["-machine", "virt"]);
+        }
+    } else {
+        push(&["-machine", "q35"]);
+    }
+    push(&["-vga", "none"]);
+    push(&["-accel", &s.accel]);
+    match (s.arch.as_str(), s.accel.as_str()) {
+        ("arm64", "tcg") => push(&["-cpu", "max,pauth-impdef=on"]),
+        (_, "tcg") => push(&["-cpu", "max"]),
+        _ => push(&["-cpu", "host"]),
+    }
+    push(&["-m", &s.ram_mb.to_string()]);
+    push(&["-smp", &s.cpus.to_string()]);
+
+    // System disk (vda) boots first, then user data (vdb), same order as the upstream README.
+    push(&["-device", "virtio-blk-pci,drive=vda,bootindex=0"]);
+    push(&["-device", "virtio-blk-pci,drive=vdb,bootindex=1"]);
+    push_owned(vec![
+        "-drive".into(),
+        format!("if=pflash,unit=1,file={}", s.efi_vars.display()),
+    ]);
+    push_owned(vec![
+        "-drive".into(),
+        format!(
+            "file={},if=none,id=vda,discard=unmap,detect-zeroes=unmap,format=qcow2",
+            s.system_disk.display()
+        ),
+    ]);
+    push_owned(vec![
+        "-drive".into(),
+        format!(
+            "file={},if=none,id=vdb,discard=unmap,detect-zeroes=unmap,format=qcow2",
+            s.userdata_disk.display()
+        ),
+    ]);
+
+    // Network: only localhost ports are opened; 5555 = adb, 5554 = fastbootd.
+    push(&["-device", "virtio-net-pci,netdev=net0"]);
+    push_owned(vec![
+        "-netdev".into(),
+        format!(
+            "user,id=net0,hostfwd=tcp:127.0.0.1:{}-:5555,hostfwd=tcp:127.0.0.1:{}-:5554",
+            s.adb_port, s.fastboot_port
+        ),
+    ]);
+
+    // Input and misc devices.
+    push(&["-device", "qemu-xhci,id=usb-bus"]);
+    push(&["-device", "usb-tablet,bus=usb-bus.0"]);
+    push(&["-device", "usb-kbd,bus=usb-bus.0"]);
+    push(&["-device", "virtio-serial"]);
+    push(&["-device", "virtio-rng-pci"]);
+
+    // GPU + display.
+    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless);
+    push(&["-device", gpu_device]);
+    push_owned(display_args);
+
+    // UEFI firmware (code read-only, variables per instance).
+    push_owned(vec![
+        "-drive".into(),
+        format!(
+            "if=pflash,unit=0,file={},file.locking=off,format=raw,readonly=on",
+            s.ovmf_code.display()
+        ),
+    ]);
+
+    // QMP on localhost only (used for pause/resume and clean shutdown).
+    push_owned(vec![
+        "-qmp".into(),
+        format!("tcp:127.0.0.1:{},server=on,wait=off", s.qmp_port),
+    ]);
+    push_owned(vec![
+        "-serial".into(),
+        format!("file:{}", s.serial_log.display()),
+    ]);
+    if s.daemonize {
+        push_owned(vec![
+            "-pidfile".into(),
+            s.pid_file.display().to_string(),
+        ]);
+        push(&["-daemonize"]);
+    }
+    a
+}
+
+impl LaunchSpec {
+    fn machine_is_virt_kvm(&self) -> bool {
+        self.arch == "arm64" && self.accel == "kvm"
+    }
+}
+
+fn exe_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+/// Find QEMU for the guest architecture. `POCKETDROID_QEMU` overrides the search.
+pub fn qemu_binary(guest_arch: &str) -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("POCKETDROID_QEMU") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Ok(p);
+        }
+        return Err(PdError::new(
+            "qemu_missing",
+            "POCKETDROID_QEMU points to a file that does not exist.",
+        )
+        .with_details(format!("POCKETDROID_QEMU={}", p.display())));
+    }
+    let base = if guest_arch == "arm64" {
+        "qemu-system-aarch64"
+    } else {
+        "qemu-system-x86_64"
+    };
+    let name = exe_name(base);
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let c = dir.join(&name);
+            if c.is_file() {
+                return Ok(c);
+            }
+        }
+    }
+    Err(PdError::new(
+        "qemu_missing",
+        "Pocketdroid needs QEMU to run Android, but QEMU was not found on this PC.",
+    )
+    .with_fix("Install QEMU with the full desktop modules (for example: sudo pacman -S qemu-desktop on Arch/CachyOS, or sudo apt install qemu-system-x86 on Debian/Ubuntu), then try again."))
+}
+
+pub fn qemu_img_binary() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("POCKETDROID_QEMU_IMG") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    let name = exe_name("qemu-img");
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let c = dir.join(&name);
+            if c.is_file() {
+                return Ok(c);
+            }
+        }
+    }
+    Err(PdError::new(
+        "qemu_missing",
+        "Pocketdroid needs qemu-img to make Android disks, but it was not found.",
+    )
+    .with_fix("Install the QEMU package for your system (it usually comes with QEMU), then try again."))
+}
+
+/// Find the UEFI firmware (OVMF / AAVMF) for the guest architecture.
+pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("POCKETDROID_OVMF") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let candidates: &[&str] = if guest_arch == "arm64" {
+        &[
+            "/usr/share/AAVMF/AAVMF_CODE.fd",
+            "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw",
+            "/usr/share/edk2/aarch64/QEMU_CODE.fd",
+            "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+            "/usr/local/share/qemu/edk2-aarch64-code.fd",
+        ]
+    } else {
+        &[
+            "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+            "/usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd",
+            "/usr/share/OVMF/OVMF_CODE_4M.fd",
+            "/usr/share/ovmf/x64/OVMF_CODE.4m.fd",
+            "/usr/share/OVMF/OVMF_CODE.fd",
+            "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+            "/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+            "/usr/local/share/qemu/edk2-x86_64-code.fd",
+        ]
+    };
+    for c in candidates {
+        let p = Path::new(c);
+        if p.is_file() {
+            return Some(p.to_path_buf());
+        }
+    }
+    None
+}
+
+/// Ask QEMU whether a device model exists in this build (catches partial distro packages).
+pub fn qemu_has_device(qemu_bin: &Path, device: &str) -> bool {
+    std::process::Command::new(qemu_bin)
+        .args(["-device", &format!("{device},help")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_spec() -> LaunchSpec {
+        LaunchSpec {
+            qemu_bin: PathBuf::from("qemu-system-x86_64"),
+            marker: "abc-123".into(),
+            arch: "x86_64".into(),
+            accel: "kvm".into(),
+            ram_mb: 3072,
+            cpus: 2,
+            system_disk: PathBuf::from("/data/instances/abc/system.qcow2"),
+            userdata_disk: PathBuf::from("/data/instances/abc/userdata.qcow2"),
+            efi_vars: PathBuf::from("/data/instances/abc/efi_vars.fd"),
+            ovmf_code: PathBuf::from("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+            adb_port: 15555,
+            fastboot_port: 15554,
+            qmp_port: 15556,
+            headless: true,
+            gpu: GpuMode::Auto,
+            serial_log: PathBuf::from("/data/logs/abc-serial.log"),
+            pid_file: PathBuf::from("/data/instances/abc/qemu.pid"),
+            daemonize: true,
+        }
+    }
+
+    #[test]
+    fn args_include_key_devices_and_localhost_ports() {
+        let args = build_args(&sample_spec());
+        let line = args.join(" ");
+        assert!(line.contains("-name pocketdroid-abc-123"));
+        assert!(line.contains("-machine q35"));
+        assert!(line.contains("-accel kvm"));
+        assert!(line.contains("-device virtio-blk-pci,drive=vda,bootindex=0"));
+        assert!(line.contains("-device virtio-blk-pci,drive=vdb,bootindex=1"));
+        assert!(line.contains("hostfwd=tcp:127.0.0.1:15555-:5555"));
+        assert!(line.contains("hostfwd=tcp:127.0.0.1:15554-:5554"));
+        assert!(!line.contains("0.0.0.0"));
+        assert!(line.contains("-qmp tcp:127.0.0.1:15556,server=on,wait=off"));
+        assert!(line.contains("-display none"));
+        assert!(line.contains("-daemonize"));
+        assert!(line.contains("boot_x86_64") == false);
+        assert!(line.contains("OVMF_CODE.4m.fd"));
+    }
+
+    #[test]
+    fn windowed_software_mode_uses_sdl_without_gl() {
+        let mut s = sample_spec();
+        s.headless = false;
+        s.gpu = GpuMode::Software;
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-pci"));
+        assert!(line.contains("-display sdl,gl=off"));
+    }
+
+    #[test]
+    fn hardware_gpu_mode_uses_gl_device() {
+        let mut s = sample_spec();
+        s.headless = false;
+        s.gpu = GpuMode::Hardware;
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-gl-pci"));
+        assert!(line.contains("-display sdl,gl=on"));
+        assert_eq!(GpuMode::parse("software"), GpuMode::Software);
+        assert_eq!(GpuMode::parse("nonsense"), GpuMode::Auto);
+    }
+
+    #[test]
+    fn tcg_uses_max_cpu() {
+        let mut s = sample_spec();
+        s.accel = "tcg".into();
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-cpu max"));
+    }
+}

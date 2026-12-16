@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Pocketdroid core: shared by the CLI and the GUI.
+
+pub mod adb;
+pub mod archive;
+pub mod backend;
+pub mod config;
+pub mod download;
+pub mod error;
+pub mod instance;
+pub mod process;
+
+pub use error::{PdError, Result};

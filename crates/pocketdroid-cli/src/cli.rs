@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Command definitions.
+
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "pocketdroid",
+    version,
+    about = "Pocketdroid: free, open-source LineageOS Android virtual machines",
+    long_about = "Pocketdroid makes it easy to run LineageOS (Android) in a virtual machine on Windows, Linux and macOS.\n\nStart with `pocketdroid doctor`, then `pocketdroid create \"My Android\"`, then `pocketdroid start \"My Android\"`."
+)]
+pub struct Cli {
+    /// Print machine-readable JSON (for scripts)
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Answer yes to confirmation questions
+    #[arg(long, short = 'y', global = true)]
+    pub yes: bool,
+
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Cmd {
+    /// List your Android instances
+    List,
+
+    /// Show the LineageOS versions Pocketdroid can run
+    Versions,
+
+    /// Create a new Android instance (downloads the LineageOS image on first use)
+    Create {
+        /// Name for the new instance
+        name: String,
+        /// LineageOS version id (see `pocketdroid versions`)
+        #[arg(long, default_value = "lineage-24.0")]
+        version: String,
+        /// Guest architecture: x86_64 or arm64 (default: this PC)
+        #[arg(long)]
+        arch: Option<String>,
+        /// CPU cores (default: 2)
+        #[arg(long)]
+        cpus: Option<u32>,
+        /// Memory in MB (default: 3072)
+        #[arg(long)]
+        ram: Option<u32>,
+        /// Storage in GB (default: 16)
+        #[arg(long)]
+        storage: Option<u32>,
+        /// GPU mode: auto, hardware or software
+        #[arg(long)]
+        gpu: Option<String>,
+        /// Language, for example en-US
+        #[arg(long)]
+        language: Option<String>,
+    },
+
+    /// Start an Android instance
+    Start {
+        /// Instance name (or id)
+        instance: String,
+        /// Run without showing the Android window (background mode)
+        #[arg(long)]
+        headless: bool,
+    },
+
+    /// Stop an Android instance (asks Android to shut down, then stops it)
+    Stop { instance: String },
+
+    /// Stop and start an Android instance again
+    Restart {
+        instance: String,
+        #[arg(long)]
+        headless: bool,
+    },
+
+    /// Pause a running instance (freezes it for now)
+    Pause { instance: String },
+
+    /// Resume a paused instance
+    Resume { instance: String },
+
+    /// Show an instance's state, or the state of all instances
+    Status { instance: Option<String> },
+
+    /// Delete an instance and all its data
+    Delete {
+        instance: String,
+        /// Do not ask for confirmation (dangerous)
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Copy an instance (must be stopped)
+    Clone {
+        instance: String,
+        new_name: String,
+    },
+
+    /// Give an instance a new name
+    Rename {
+        instance: String,
+        new_name: String,
+    },
+
+    /// Open a shell inside Android
+    Shell {
+        instance: String,
+        #[arg(last = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
+
+    /// Run any adb command against an instance, for example: pocketdroid adb MyAndroid -- devices -l
+    Adb {
+        instance: String,
+        #[arg(last = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
+
+    /// Install an .apk file into an instance
+    Install {
+        instance: String,
+        file: PathBuf,
+    },
+
+    /// Copy a file or folder into Android
+    Push {
+        instance: String,
+        local: PathBuf,
+        remote: String,
+    },
+
+    /// Copy a file or folder out of Android
+    Pull {
+        instance: String,
+        remote: String,
+        local: PathBuf,
+    },
+
+    /// Save a screenshot of the Android screen to a PNG file
+    Screenshot {
+        instance: String,
+        out: PathBuf,
+    },
+
+    /// Show the Android log (logcat)
+    Logcat {
+        instance: String,
+        #[arg(last = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
+
+    /// Check this PC and explain what is missing in plain words
+    Doctor,
+
+    /// Show where Pocketdroid keeps its files
+    Info,
+}

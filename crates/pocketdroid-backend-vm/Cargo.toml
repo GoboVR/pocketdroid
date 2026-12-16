@@ -1,0 +1,13 @@
+[package]
+name = "pocketdroid-backend-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "QEMU virtual-machine backend for Pocketdroid (LineageOS virtio images)"
+
+[dependencies]
+pocketdroid-core = { path = "../pocketdroid-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

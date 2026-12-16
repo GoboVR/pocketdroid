@@ -1,0 +1,711 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Pocketdroid command-line interface. Every GUI action has a CLI command.
+
+mod cli;
+
+use clap::Parser;
+use cli::{Cli, Cmd};
+use pocketdroid_backend_vm::backend::{list_with_state, resolve};
+use pocketdroid_backend_vm::VmBackend;
+use pocketdroid_core::adb;
+use pocketdroid_core::backend::{Backend, CreateRequest, ProgressEvent, StartMode, StartOptions};
+use pocketdroid_core::config::Store;
+use pocketdroid_core::error::{PdError, Result};
+use serde_json::{json, Value};
+use std::fs::File;
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+use std::process::Command;
+
+struct ProgressPrinter {
+    json: bool,
+    started: bool,
+    last_len: usize,
+}
+
+impl ProgressPrinter {
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            started: false,
+            last_len: 0,
+        }
+    }
+
+    fn sink(&mut self) -> impl FnMut(ProgressEvent) + '_ {
+        move |ev| self.print(ev)
+    }
+
+    fn print(&mut self, ev: ProgressEvent) {
+        if self.json {
+            return;
+        }
+        match ev {
+            ProgressEvent::Step(msg) => {
+                self.end_line();
+                eprintln!("• {msg}");
+            }
+            ProgressEvent::Bytes {
+                label,
+                done,
+                total,
+                speed,
+            } => {
+                let pct = if total > 0 {
+                    (done as f64 / total as f64 * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                let line = format!(
+                    "  {label}: {pct:.0}% ({:.1}/{:.1} MB, {:.1} MB/s)",
+                    done as f64 / 1_000_000.0,
+                    total as f64 / 1_000_000.0,
+                    speed as f64 / 1_000_000.0
+                );
+                let pad = self.last_len.saturating_sub(line.len());
+                eprint!("\r{line}{}", " ".repeat(pad));
+                let _ = std::io::stderr().flush();
+                self.last_len = line.len();
+                self.started = true;
+            }
+            ProgressEvent::Done => self.end_line(),
+        }
+    }
+
+    fn end_line(&mut self) {
+        if self.started && !self.json {
+            eprintln!();
+        }
+        self.started = false;
+        self.last_len = 0;
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let json = cli.json;
+    match run(cli) {
+        Ok(()) => {}
+        Err(e) => {
+            if json {
+                println!(
+                    "{}",
+                    json!({"ok": false, "error": e.to_json()})
+                );
+            } else {
+                eprintln!("Error: {}", e.message);
+                if let Some(fix) = &e.fix {
+                    eprintln!("How to fix: {fix}");
+                }
+                if let Some(details) = &e.details {
+                    if std::env::var_os("POCKETDROID_DEBUG").is_some() {
+                        eprintln!("Details: {details}");
+                    } else {
+                        eprintln!("(Set POCKETDROID_DEBUG=1 to see technical details.)");
+                    }
+                }
+            }
+            std::process::exit(1);
+        }
+    }
+}
+
+fn open_backend() -> Result<VmBackend> {
+    Ok(VmBackend::new(Store::open()?))
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let json = cli.json;
+    let yes = cli.yes;
+    let backend = open_backend()?;
+    match cli.cmd {
+        Cmd::List => cmd_list(&backend, json),
+        Cmd::Versions => cmd_versions(&backend, json),
+        Cmd::Create {
+            name,
+            version,
+            arch,
+            cpus,
+            ram,
+            storage,
+            gpu,
+            language,
+        } => {
+            let default_cpus = std::thread::available_parallelism()
+                .map(|n| n.get() as u32)
+                .unwrap_or(2)
+                .min(2);
+            let req = CreateRequest {
+                name,
+                version_id: version,
+                arch: arch.unwrap_or_default(),
+                cpus: cpus.unwrap_or(default_cpus.max(1)),
+                ram_mb: ram.unwrap_or(3072),
+                storage_gb: storage.unwrap_or(16),
+                gpu_mode: gpu.unwrap_or_else(|| "auto".into()),
+                language: language.unwrap_or_else(|| "en-US".into()),
+            };
+            let mut printer = ProgressPrinter::new(json);
+            let mut sink = printer.sink();
+            let cfg = backend.create_instance(&req, &mut sink)?;
+            printer.end_line();
+            if json {
+                print_json(&json!({"ok": true, "instance": instance_json(&cfg, None)}));
+            } else {
+                println!(
+                    "Created \"{}\" (LineageOS {} / Android {}, {} cores, {} MB memory, {} GB storage).",
+                    cfg.name, cfg.version_id, cfg.arch, cfg.cpus, cfg.ram_mb, cfg.storage_gb
+                );
+                println!("Start it with: pocketdroid start \"{}\"", cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Start { instance, headless } => cmd_start(&backend, &instance, headless, json),
+        Cmd::Stop { instance } => {
+            let cfg = resolve(&backend, &instance)?;
+            backend.stop_instance(&cfg.id)?;
+            if json {
+                print_json(&json!({"ok": true, "stopped": cfg.name}));
+            } else {
+                println!("Stopped \"{}\".", cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Restart { instance, headless } => {
+            let cfg = resolve(&backend, &instance)?;
+            backend.stop_instance(&cfg.id)?;
+            cmd_start(&backend, &cfg.id, headless, json)
+        }
+        Cmd::Pause { instance } => {
+            let cfg = resolve(&backend, &instance)?;
+            backend.pause_instance(&cfg.id)?;
+            if json {
+                print_json(&json!({"ok": true, "paused": cfg.name}));
+            } else {
+                println!("Paused \"{}\".", cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Resume { instance } => {
+            let cfg = resolve(&backend, &instance)?;
+            backend.resume_instance(&cfg.id)?;
+            if json {
+                print_json(&json!({"ok": true, "resumed": cfg.name}));
+            } else {
+                println!("Resumed \"{}\".", cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Status { instance } => cmd_status(&backend, instance.as_deref(), json),
+        Cmd::Delete { instance, force } => {
+            let cfg = resolve(&backend, &instance)?;
+            if !force && !yes {
+                if !confirm(&format!(
+                    "Delete \"{}\" and all its apps and data? This cannot be undone. [y/N] ",
+                    cfg.name
+                ))? {
+                    if json {
+                        print_json(&json!({"ok": true, "deleted": false, "cancelled": true}));
+                    } else {
+                        println!("Cancelled. Nothing was deleted.");
+                    }
+                    return Ok(());
+                }
+            }
+            backend.delete_instance(&cfg.id)?;
+            if json {
+                print_json(&json!({"ok": true, "deleted": cfg.name}));
+            } else {
+                println!("Deleted \"{}\".", cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Clone { instance, new_name } => {
+            let cfg = resolve(&backend, &instance)?;
+            let new_cfg = backend.clone_instance(&cfg.id, &new_name)?;
+            if json {
+                print_json(&json!({"ok": true, "instance": instance_json(&new_cfg, None)}));
+            } else {
+                println!("Cloned \"{}\" as \"{}\".", cfg.name, new_cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Rename { instance, new_name } => {
+            let cfg = resolve(&backend, &instance)?;
+            let new_cfg = backend.rename_instance(&cfg.id, &new_name)?;
+            if json {
+                print_json(&json!({"ok": true, "instance": instance_json(&new_cfg, None)}));
+            } else {
+                println!("Renamed \"{}\" to \"{}\".", cfg.name, new_cfg.name);
+            }
+            Ok(())
+        }
+        Cmd::Shell { instance, args } => cmd_adb_like(&backend, &instance, AdbKind::Shell(args), json),
+        Cmd::Adb { instance, args } => cmd_adb_like(&backend, &instance, AdbKind::Raw(args), json),
+        Cmd::Install { instance, file } => cmd_install(&backend, &instance, &file, json),
+        Cmd::Push {
+            instance,
+            local,
+            remote,
+        } => cmd_adb_like(
+            &backend,
+            &instance,
+            AdbKind::Args(vec![
+                "push".into(),
+                local.display().to_string(),
+                remote,
+            ]),
+            json,
+        ),
+        Cmd::Pull {
+            instance,
+            remote,
+            local,
+        } => cmd_adb_like(
+            &backend,
+            &instance,
+            AdbKind::Args(vec!["pull".into(), remote, local.display().to_string()]),
+            json,
+        ),
+        Cmd::Screenshot { instance, out } => cmd_screenshot(&backend, &instance, &out, json),
+        Cmd::Logcat { instance, args } => {
+            let mut v = vec!["logcat".to_string()];
+            v.extend(args);
+            cmd_adb_like(&backend, &instance, AdbKind::Args(v), json)
+        }
+        Cmd::Doctor => cmd_doctor(&backend, json),
+        Cmd::Info => cmd_info(&backend, json),
+    }
+}
+
+fn print_json(v: &Value) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option<&pocketdroid_core::backend::InstanceState>) -> Value {
+    let mut obj = json!({
+        "id": cfg.id,
+        "name": cfg.name,
+        "version": cfg.version_id,
+        "arch": cfg.arch,
+        "cpus": cfg.cpus,
+        "ram_mb": cfg.ram_mb,
+        "storage_gb": cfg.storage_gb,
+        "gpu_mode": cfg.gpu_mode,
+        "language": cfg.language,
+        "created_at": cfg.created_at,
+    });
+    if let Some(s) = state {
+        obj["running"] = json!(s.running);
+        obj["pid"] = json!(s.pid);
+        obj["adb_port"] = json!(s.adb_port);
+        obj["headless"] = json!(s.headless);
+    }
+    obj
+}
+
+fn cmd_list(backend: &VmBackend, json: bool) -> Result<()> {
+    let rows = list_with_state(backend)?;
+    if json {
+        let arr: Vec<Value> = rows
+            .iter()
+            .map(|(cfg, state)| instance_json(cfg, Some(state)))
+            .collect();
+        print_json(&json!({"ok": true, "instances": arr}));
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("You have no Android instances yet.");
+        println!("Create one with: pocketdroid create \"My Android\"");
+        return Ok(());
+    }
+    println!("{:<24} {:<14} {:<9} {:<12} {}", "NAME", "VERSION", "STATE", "ADB", "ID");
+    for (cfg, state) in rows {
+        let adb = state
+            .adb_port
+            .map(|p| format!("127.0.0.1:{p}"))
+            .unwrap_or_else(|| "-".into());
+        println!(
+            "{:<24} {:<14} {:<9} {:<12} {}",
+            cfg.name,
+            cfg.version_id,
+            if state.running { "running" } else { "stopped" },
+            adb,
+            &cfg.id[..8]
+        );
+    }
+    Ok(())
+}
+
+fn cmd_versions(backend: &VmBackend, json: bool) -> Result<()> {
+    let versions = backend.versions();
+    if json {
+        print_json(&json!({"ok": true, "versions": versions}));
+        return Ok(());
+    }
+    println!("LineageOS versions Pocketdroid can run on this PC:");
+    for v in &versions {
+        let star = if v.recommended { "  (Recommended)" } else { "" };
+        println!("  {:<14} {}{}", v.id, v.label, star);
+        for n in &v.notes {
+            println!("      - {n}");
+        }
+        println!(
+            "      Download: about {} MB from {} ({})",
+            v.size_mb, v.source, v.license
+        );
+    }
+    println!("\nUse `--version <id>` with `pocketdroid create` to pick one.");
+    Ok(())
+}
+
+fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) -> Result<()> {
+    let cfg = resolve(backend, instance)?;
+    // If no window was asked for and there is no desktop, run headless automatically.
+    let mut headless = headless;
+    if !headless && cfg!(target_os = "linux") {
+        let has_display = std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if !has_display {
+            if json {
+                return Err(no_display_error(&cfg.name));
+            }
+            eprintln!("No desktop screen was found, so \"{}\" starts in the background without a window.", cfg.name);
+            eprintln!("(Use `pocketdroid start \"{}\"` from a desktop, or `--headless` to skip this note.)", cfg.name);
+            headless = true;
+        }
+    }
+    let opts = StartOptions {
+        mode: if headless {
+            StartMode::Headless
+        } else {
+            StartMode::Window
+        },
+    };
+    let state = backend.start_instance(&cfg.id, &opts)?;
+    if json {
+        print_json(&json!({"ok": true, "instance": instance_json(&cfg, Some(&state))}));
+        return Ok(());
+    }
+    println!("Started \"{}\".", cfg.name);
+    if let Some(port) = state.adb_port {
+        println!("ADB address: 127.0.0.1:{port}");
+        println!("  Use it with: pocketdroid adb \"{}\" -- devices", cfg.name);
+    }
+    if headless {
+        println!("Running in the background. First boot can take a few minutes.");
+    } else {
+        println!("The Android window will open. First boot can take a few minutes.");
+    }
+    Ok(())
+}
+
+fn no_display_error(name: &str) -> PdError {
+    PdError::new("no_display", "There is no desktop screen to show the Android window on.")
+        .with_fix(format!("Use `pocketdroid start \"{name}\" --headless` to run it without a window."))
+}
+
+fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result<()> {
+    if let Some(query) = instance {
+        let cfg = resolve(backend, query)?;
+        let state = backend.instance_state(&cfg.id)?;
+        let mut android = Value::Null;
+        if state.running {
+            if let Some(port) = state.adb_port {
+                if let Some(adb_bin) = adb::find_adb(&backend.store) {
+                    let serial = format!("127.0.0.1:{port}");
+                    adb::adb_connect(&adb_bin, &serial);
+                    let (ok, out, _) =
+                        adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "sys.boot_completed".into()])?;
+                    let booted = ok && out.trim() == "1";
+                    let (_, ver, _) = adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "ro.build.version.release".into()])?;
+                    android = json!({"adb_connected": ok, "boot_completed": booted, "android_version": ver.trim()});
+                }
+            }
+        }
+        if json {
+            print_json(&json!({"ok": true, "instance": instance_json(&cfg, Some(&state)), "android": android}));
+        } else {
+            println!("Name:      {}", cfg.name);
+            println!("Id:        {}", cfg.id);
+            println!("Version:   {} ({})", cfg.version_id, cfg.arch);
+            println!("State:     {}", if state.running { "running" } else { "stopped" });
+            if let Some(pid) = state.pid {
+                println!("Process:   {pid}");
+            }
+            if let Some(port) = state.adb_port {
+                println!("ADB:       127.0.0.1:{port}");
+            }
+            if state.running {
+                println!(
+                    "Mode:      {}",
+                    if state.headless == Some(true) { "background (no window)" } else { "window" }
+                );
+                if let Some(v) = android.get("android_version").and_then(|v| v.as_str()) {
+                    if !v.is_empty() {
+                        println!("Android:   {v}");
+                    }
+                }
+                if let Some(b) = android.get("boot_completed").and_then(|b| b.as_bool()) {
+                    println!("Booted:    {}", if b { "yes" } else { "still starting (first boot can take a few minutes)" });
+                }
+            }
+        }
+        return Ok(());
+    }
+    let rows = list_with_state(backend)?;
+    if json {
+        let arr: Vec<Value> = rows
+            .iter()
+            .map(|(cfg, state)| instance_json(cfg, Some(state)))
+            .collect();
+        print_json(&json!({"ok": true, "instances": arr}));
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("No instances yet.");
+        return Ok(());
+    }
+    for (cfg, state) in rows {
+        println!(
+            "{}: {} ({}, {})",
+            cfg.name,
+            if state.running { "running" } else { "stopped" },
+            cfg.version_id,
+            cfg.arch
+        );
+    }
+    Ok(())
+}
+
+fn cmd_doctor(backend: &VmBackend, json: bool) -> Result<()> {
+    let checks = backend.host_checks();
+    let fatal_fail = checks.iter().any(|c| c.fatal && !c.ok);
+    if json {
+        print_json(&json!({
+            "ok": !fatal_fail,
+            "ready": !fatal_fail,
+            "checks": checks,
+        }));
+    } else {
+        println!("Pocketdroid doctor: checking this PC…\n");
+        for c in &checks {
+            let mark = if c.ok { "OK  " } else if c.fatal { "FAIL" } else { "WARN" };
+            println!("[{mark}] {}: {}", c.title, c.detail);
+            if let Some(fix) = &c.fix {
+                println!("       How to fix: {fix}");
+            }
+        }
+        println!();
+        if fatal_fail {
+            println!("Some things need fixing before Pocketdroid can run Android. See the FAIL lines above.");
+        } else {
+            println!("This PC is ready. Create an Android with: pocketdroid create \"My Android\"");
+        }
+    }
+    if fatal_fail {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn cmd_info(backend: &VmBackend, json: bool) -> Result<()> {
+    let info = json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "data_dir": backend.store.root,
+        "config_dir": backend.store.config_dir,
+        "instances_dir": backend.store.instances_dir(),
+        "cache_dir": backend.store.cache_dir(),
+        "logs_dir": backend.store.logs_dir(),
+        "backend": backend.name(),
+    });
+    if json {
+        print_json(&info);
+    } else {
+        println!("Pocketdroid {}", env!("CARGO_PKG_VERSION"));
+        println!("Data folder:   {}", backend.store.root.display());
+        println!("Instances:     {}", backend.store.instances_dir().display());
+        println!("Cache:         {}", backend.store.cache_dir().display());
+        println!("Logs:          {}", backend.store.logs_dir().display());
+    }
+    Ok(())
+}
+
+fn confirm(question: &str) -> Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        return Err(PdError::new(
+            "needs_confirm",
+            "Pocketdroid needs your OK before it does something that cannot be undone.",
+        )
+        .with_fix("Run the command again with --yes to confirm."));
+    }
+    eprint!("{question}");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let a = answer.trim().to_lowercase();
+    Ok(a == "y" || a == "yes")
+}
+
+enum AdbKind {
+    Shell(Vec<String>),
+    Raw(Vec<String>),
+    Args(Vec<String>),
+}
+
+fn running_serial(backend: &VmBackend, instance: &str) -> Result<(String, String)> {
+    let cfg = resolve(backend, instance)?;
+    let serial = backend.adb_serial(&cfg.id)?.ok_or_else(|| {
+        PdError::new("not_running", format!("{} is not running.", cfg.name))
+            .with_fix(format!(
+                "Start it first with `pocketdroid start \"{}\"`, and wait for Android to finish booting.",
+                cfg.name
+            ))
+    })?;
+    Ok((cfg.name, serial))
+}
+
+fn cmd_adb_like(backend: &VmBackend, instance: &str, kind: AdbKind, json: bool) -> Result<()> {
+    let (name, serial) = running_serial(backend, instance)?;
+    let mut printer = ProgressPrinter::new(json);
+    let adb_bin = adb::ensure_adb(&backend.store, &mut printer.sink())?;
+    printer.end_line();
+    adb::adb_connect(&adb_bin, &serial);
+
+    let (interactive, args): (bool, Vec<String>) = match kind {
+        AdbKind::Shell(a) => {
+            if a.is_empty() {
+                (true, vec!["shell".into()])
+            } else {
+                let mut v = vec!["shell".to_string()];
+                v.extend(a);
+                (false, v)
+            }
+        }
+        AdbKind::Raw(a) => {
+            if a.is_empty() {
+                return Err(PdError::new("invalid_args", "Tell Pocketdroid which adb command to run.")
+                    .with_fix(format!("Example: pocketdroid adb \"{name}\" -- devices -l")));
+            }
+            (false, a)
+        }
+        AdbKind::Args(a) => (false, a),
+    };
+
+    if interactive && !json {
+        let status = adb::adb_command(&adb_bin, &serial, &args)
+            .status()
+            .map_err(|e| PdError::new("adb_error", "adb could not start.").with_details(e.to_string()))?;
+        if !status.success() {
+            return Err(PdError::new("adb_error", "adb command failed.").with_details(format!("exit {:?}", status.code())));
+        }
+        return Ok(());
+    }
+    let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
+    if json {
+        print_json(&json!({"ok": ok, "instance": name, "adb": serial, "stdout": out, "stderr": err}));
+        if !ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    print!("{out}");
+    if !err.trim().is_empty() {
+        eprint!("{err}");
+    }
+    if !ok {
+        return Err(PdError::new("adb_error", "adb command failed.")
+            .with_fix("Is the instance still booting? Try `pocketdroid status` and wait a minute.")
+            .with_details(err.trim().to_string()));
+    }
+    Ok(())
+}
+
+fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> Result<()> {
+    if !file.is_file() {
+        return Err(PdError::new(
+            "not_found",
+            format!("The file does not exist: {}", file.display()),
+        ));
+    }
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext != "apk" {
+        return Err(PdError::new(
+            "unsupported",
+            format!("Pocketdroid can install .apk files for now; \".{ext}\" bundles are not supported yet."),
+        )
+        .with_fix("Use an .apk file. .xapk, .apks and .apkm support comes in a later version."));
+    }
+    let (name, serial) = running_serial(backend, instance)?;
+    let mut printer = ProgressPrinter::new(json);
+    let adb_bin = adb::ensure_adb(&backend.store, &mut printer.sink())?;
+    printer.end_line();
+    adb::adb_connect(&adb_bin, &serial);
+    if !json {
+        println!("Installing {}…", file.display());
+    }
+    let args = vec![
+        "install".to_string(),
+        "-r".to_string(),
+        file.display().to_string(),
+    ];
+    let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
+    if json {
+        print_json(&json!({"ok": ok, "instance": name, "stdout": out.trim(), "stderr": err.trim()}));
+        if !ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if ok && (out.contains("Success") || err.contains("Success")) {
+        println!("Installed {} on \"{name}\".", file.display());
+        Ok(())
+    } else {
+        let reason = format!("{}{}", out, err);
+        Err(PdError::new(
+            "adb_error",
+            "Android did not install that app.",
+        )
+        .with_fix("Check that Android finished booting, that it is an Android app made for this Android version, and that it is not blocked by the system.")
+        .with_details(reason.trim().to_string()))
+    }
+}
+
+fn cmd_screenshot(backend: &VmBackend, instance: &str, out: &Path, json: bool) -> Result<()> {
+    let (name, serial) = running_serial(backend, instance)?;
+    let mut printer = ProgressPrinter::new(json);
+    let adb_bin = adb::ensure_adb(&backend.store, &mut printer.sink())?;
+    printer.end_line();
+    adb::adb_connect(&adb_bin, &serial);
+    let output = Command::new(&adb_bin)
+        .args(["-s", &serial, "exec-out", "screencap", "-p"])
+        .output()
+        .map_err(|e| PdError::new("adb_error", "adb could not start.").with_details(e.to_string()))?;
+    if !output.status.success() {
+        return Err(PdError::new("adb_error", "The screenshot could not be taken.")
+            .with_fix("Wait until Android finished booting, then try again.")
+            .with_details(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+    }
+    if output.stdout.len() < 8 || &output.stdout[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err(PdError::new("adb_error", "Android did not send a screenshot (it may still be starting).")
+            .with_fix("Wait a minute and try again."));
+    }
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut f = File::create(out)?;
+    f.write_all(&output.stdout)?;
+    if json {
+        print_json(&json!({"ok": true, "instance": name, "path": out, "bytes": output.stdout.len()}));
+    } else {
+        println!("Saved screenshot to {}", out.display());
+    }
+    Ok(())
+}
