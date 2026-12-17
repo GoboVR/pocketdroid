@@ -158,3 +158,22 @@ identity `113143929+GoboVR@users.noreply.github.com`. New repo rule: one squashe
 ## D-023 — Builds on the DELL laptop
 **2026-12-16. User answer 6 = yes.** Builds and tests run on the DELL (CachyOS, KVM) over SSH; jarvis is only
 for editing, git and planning.
+
+## D-024 — ADB Trade-In Mode on the LineageOS 24.0 user build (found in Phase 1 testing)
+**2026-12-16.** Tested the jqssun image on the DELL: it boots to `sys.boot_completed=1` under QEMU/KVM with the
+recommended devices (`qemu-base` on CachyOS was missing `virtio-gpu-pci`, so `doctor` must detect that and ask for
+`qemu-desktop`). The image is a `user` build (`ro.build.type=user`), not userdebug. On first boot, before the
+Android welcome screen (Setup Wizard) is finished, LineageOS puts adbd in ADB Trade-In Mode: the device shows as
+`device`, but only `adb shell tradeinmode getstatus|evaluate` is allowed and every other adb command fails with
+`error: closed` (SELinux domain `adbd_tradeinmode`, `persist.adb.tradeinmode=1`).
+- **Consequence:** adb tools (shell, install, push/pull, screenshot, companion install) do not work until the user
+  finishes the Android welcome screen once in the window, or the device is provisioned/connected to Wi-Fi (a VM has
+  Ethernet, not Wi-Fi). `adb shell tradeinmode evaluate` unlocks normal adb, but forces a factory reset on the next
+  boot, so Pocketdroid does not use it.
+- **What Pocketdroid does:** detect the closed/blocked shell and show plain text: finish the Android welcome screen
+  once in the window; after that adb works. `status` reports `setup_required`. The GUI wizard and first-run notes
+  will point to this. Headless-only machines (no screen, no GUI) cannot finish Android setup — documented honestly.
+- **Phase 5 impact:** the companion app install must wait for setup to be done, or we need a different system image
+  (userdebug build or a tiny image patch). Recorded as an open design item for Phase 5.
+- **What is proven:** QEMU/KVM boot to `sys.boot_completed=1`; normal adb works after `tradeinmode evaluate`
+  (LineageOS `24.0-20261129-jqssun-virtio_x86_64`, Android 17, shell uid 2000).

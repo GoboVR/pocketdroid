@@ -571,7 +571,6 @@ impl Backend for VmBackend {
         let asset = catalog::find_image(&cfg.version_id, &cfg.arch).ok_or_else(|| {
             PdError::new("unsupported", "This instance uses a LineageOS version that is not in the catalog.")
         })?;
-        let base = self.base_dir(asset);
         if !self.image_ready(asset) {
             return Err(PdError::new(
                 "not_found",

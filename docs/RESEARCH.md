@@ -225,6 +225,9 @@ Sources: <https://wiki.lineageos.org/emulator>, <https://wiki.lineageos.org/libv
   license-restricted). **Android-x86** dormant at 9.0-r2 (Android 9). **GSIs:** LineageOS-based GSIs are ARM64
   only; x86_64 GSIs come from Google and cannot be redistributed.
 - **Root on `virtio_x86_64`:** Magisk via boot image patch (documented). KernelSU-Next would need kernel work.
+  **Phase 1 test finding:** the prebuilt images are `user` builds (`ro.build.type=user`), not userdebug. On first
+  boot, LineageOS 24.0's ADB Trade-In Mode restricts adbd (only `adb shell tradeinmode ...` works; other commands
+  give `error: closed`) until the Android welcome screen is completed (or Wi-Fi is connected). See DECISIONS D-024.
 
 ---
 
