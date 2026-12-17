@@ -18,23 +18,48 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend) and Phase 2 (Windows QEMU/WHPX backend, window
-> mode) are done.** Tested on Linux (KVM) and on a Windows 11 handheld (WHPX). The GUI, macOS, installers,
-> add-ons and the companion app come in later phases. See [docs/STATUS.md](docs/STATUS.md) for what works now.
+> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend), Phase 2 (Windows QEMU/WHPX backend, window
+> mode) and the creation-time pre-setup (D-026) are done.** Tested on Linux (KVM, Phase 1) and on a Windows 11
+> handheld (WHPX). The GUI, macOS, installers, add-ons and the companion app come in later phases. See
+> [docs/STATUS.md](docs/STATUS.md) for what works now.
 
-## First run (first boot)
+## First run
 
-When a new instance starts for the first time, Android opens its own welcome screen. Two things are needed
-before the Pocketdroid commands (`shell`, `install`, `screenshot`, ...) work:
+When you create an instance, Pocketdroid asks three questions (or takes them as flags):
 
-1. **Finish the Android welcome screen once** in the Android window. You can skip Google and Wi-Fi. Until you
-do, Android's trade-in mode blocks PC tools (`adb`).
-2. **Turn on USB debugging** in Android: Settings > About phone > tap **Build number** 7 times, then
-   Settings > System > Developer options > **USB debugging**. When Android asks "Allow USB debugging?", tick
-   "Always allow from this computer" and tap **Allow**.
+- **Language**, for example `en-US` or `de-DE` (default `en-US`).
+- **Theme**: `dark` or `light` (default `dark`).
+- **Time zone**, an IANA name such as `Europe/Berlin` or `UTC` (default: this PC's time zone on Linux/macOS,
+  otherwise `UTC`).
 
-After that, adb works until you delete the instance. A future phase adds a Pocketdroid setup wizard that does
-these steps for you (see D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
+`pocketdroid create` then sets up Android for you, without a window and without taps (this takes a few
+minutes on the first boot): it starts Android once, finishes the LineageOS welcome screen through QEMU's
+control port (QMP), turns on USB debugging, taps Allow for this PC, applies the chosen language, theme and time
+zone with adb, checks that Android reports setup complete, and shuts the instance down. When it finishes it
+says:
+
+```
+<name> is ready. USB debugging is on and this PC is allowed.
+```
+
+From then on, `shell`, `install`, `screenshot` and the other adb commands work as soon as Android boots.
+`pocketdroid status "<name>"` also shows Language, Theme, Time zone and `Setup: done`.
+
+If the automatic setup cannot match the Android screen (for example a different LineageOS version):
+
+- The command says so, and `pocketdroid status "<name>"` shows `Setup: not finished (run pocketdroid setup
+  <name>)`.
+- Start it with a window (`pocketdroid start "<name>"`), finish the Android welcome screen once (you can skip
+  Google and Wi-Fi), then turn on USB debugging: Settings > About phone > tap **Build number** 7 times,
+  Settings > System > Developer options > **USB debugging**. When Android asks "Allow USB debugging?", tick
+  "Always allow from this computer" and tap **Allow**.
+- You can also run `pocketdroid setup "<name>"` on a stopped instance to try the automatic steps again; if
+  Android is already at the home or lock screen, it skips the welcome screen and applies the saved language,
+  theme and time zone. `pocketdroid create --no-setup ...` skips the automatic setup completely and you do the
+  steps above by hand.
+
+The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800). Other LineageOS versions may need an
+update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 ### Windows notes
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
@@ -61,7 +86,7 @@ Every action in the GUI is also available from the `pocketdroid` command line (`
 |---|---|
 | [docs/RESEARCH.md](docs/RESEARCH.md) | Phase 0 research: projects studied, versions, licenses, reuse/avoid, name check |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Planned crates, backend trait, instance model, data locations, security model |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Choices made and why (VM stack, GApps/microG, root, documentation changes) |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Choices made and why (VM stack, GApps/microG, root, pre-setup, documentation changes) |
 | [docs/STATUS.md](docs/STATUS.md) | What is done after each phase, what works, what does not |
 | [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) | Third-party components and their licenses |
 

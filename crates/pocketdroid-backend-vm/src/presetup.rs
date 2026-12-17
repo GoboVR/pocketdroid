@@ -418,6 +418,8 @@ fn wait_for_welcome(
 
 /// Drive the LineageOS welcome wizard to the home screen. Returns false when a screen
 /// does not match the tested flow (the caller then asks the user to finish it manually).
+/// A home or lock screen means the welcome wizard is already finished, so the caller can
+/// go on with the Settings steps (for example after the user finished it by hand).
 pub fn run_wizard(
     ui: &mut dyn UiDriver,
     progress: &mut dyn FnMut(ProgressEvent),
@@ -426,7 +428,10 @@ pub fn run_wizard(
     let first = wait_for_welcome(ui, boot_timeout, progress)?;
     debug_log(&format!("first screen: {first:?}"));
     if first == ScreenKind::Home {
-        return Ok(false);
+        progress(ProgressEvent::Step(
+            "Android's welcome screen is already finished.".into(),
+        ));
+        return Ok(true);
     }
     if first != ScreenKind::Welcome {
         return Ok(false);
@@ -1076,6 +1081,14 @@ mod tests {
         assert!(ui.master_on);
         assert!(ui.usb_on);
         assert!(ui.build_taps >= 7);
+    }
+
+    #[test]
+    fn wizard_accepts_finished_home_screen() {
+        let mut ui = MockUi::new(ScreenKind::Home);
+        let mut progress = |_ev: ProgressEvent| {};
+        assert!(run_wizard(&mut ui, &mut progress, Duration::from_millis(50)).unwrap());
+        assert_eq!(ui.kind, ScreenKind::Home);
     }
 
     #[test]

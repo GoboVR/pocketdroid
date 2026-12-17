@@ -225,6 +225,32 @@ instance is pre-set-up? **Answer: yes, that is the plan.**
   the GUI wizard (after Phase 2, once window mode on Windows is proven). Until then, the README explains the
   manual steps.
 
+**Implementation (done 2026-12-17, after Phase 2):**
+- `create` asks three options when stdin is a terminal (and not `--json`): language (default `en-US`), theme
+  (`dark` or `light`, default `dark`) and time zone (IANA name, default `TZ` or `/etc/localtime` on Linux/macOS,
+  otherwise `UTC`). Flags `--language`, `--theme` and `--timezone` skip the prompts; with no terminal and no
+  flags the same defaults are used. `--no-setup` skips the automatic first-run setup.
+- After `create` makes the disks it runs `first_run_setup` by default. It starts the instance headless, connects
+  to QMP, waits for the first screen, and drives the pinned LineageOS 24.0 screens (1280x800) with screenshots
+  and mouse input: Start, Language (English US), Date & time Next, Restore Skip, Location Next, LineageOS
+  telemetry switch off, Protect "Not now" → "Skip anyway", Theme Next, Navigation Finish, swipe up. Then it
+  opens the app drawer → Settings, closes the first-run Taskbar hint, opens About phone, scrolls to Build
+  number and taps it 8 times, opens System → Developer options, turns the master switch on ("Allow development
+  settings?" OK), scrolls to USB debugging, turns it on ("Allow USB debugging?" OK), ticks "Always allow from this
+  computer" and taps Allow in the adb key dialog.
+- The wizard is driven in English with the dark theme, then the chosen values are applied with adb and checked:
+  `cmd locale set-device-locale <lang>` (checked with `cmd locale get-device-locale`), `cmd alarm set-timezone
+  <tz>` (checked with `getprop persist.sys.timezone`), `cmd uimode night yes|no` (checked with `cmd uimode
+  night`), plus `settings get secure user_setup_complete` = 1 and `settings get global device_provisioned` = 1.
+- The instance is stopped after every attempt (success or not), and `pre_setup_done` is saved in
+  `instance.toml`. `status` shows Language, Theme, Time zone and Setup (done / not finished); `start` prints the
+  manual steps only while setup is not finished. On mismatch the command returns a plain message that tells the
+  user to finish the Android welcome screen in a window and run `pocketdroid setup "<name>"`. The new `setup`
+  command runs the same steps on a stopped instance; if Android is already at the home or lock screen, the
+  welcome part is skipped and the Settings steps and saved options are applied.
+- The screen checks are pixel probes for the fixed 1280x800 layout. The flow is pinned to the tested LineageOS
+  24.0 x86_64 image; 23.2 and other screen sizes are not tested and may fall back to the manual steps.
+
 ## D-027 — Windows needs WHPX turned on; Pocketdroid probes it and falls back to slow TCG
 **2026-12-17 (Phase 2).** On the ROG (Windows 11, QEMU 11.1.0 from `winget install
 SoftwareFreedomConservancy.QEMU`) the QEMU binary lists `whpx` in `-accel help`, but starting fails with
