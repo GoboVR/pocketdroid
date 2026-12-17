@@ -1,8 +1,13 @@
-# Pocketdroid architecture (planned)
+# Pocketdroid architecture
 
-Status: Phase 0 plan, updated 2026-12-16 after user decisions (no Waydroid, no KernelSU-Next, Linux gets the GUI
-and a one-line installer). No code exists yet. Details marked **(prototype)** must be proven on the ROG / DELL
-before we depend on them.
+Status: updated 2026-12-17 — Phase 1 (core, QEMU backend, CLI) is built and tested on Linux; Phases 2–7 are
+still plans (see `docs/STATUS.md`). Details marked **(prototype)** must be proven on the ROG / DELL before we
+depend on them.
+
+First-run note (D-024, D-026): the LineageOS image is a user build with ADB Trade-In Mode before the welcome
+screen is finished, and adb is switched off after setup until USB debugging is enabled. The planned pre-setup
+step uses QMP screen capture + input events to finish the welcome screen, enable USB debugging and allow the
+PC's adb key during instance creation, so the user never has to touch the Android welcome screen.
 
 ## 1. Shape
 

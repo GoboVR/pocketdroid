@@ -159,7 +159,7 @@ identity `113143929+GoboVR@users.noreply.github.com`. New repo rule: one squashe
 **2026-12-16. User answer 6 = yes.** Builds and tests run on the DELL (CachyOS, KVM) over SSH; jarvis is only
 for editing, git and planning.
 
-## D-024 — ADB Trade-In Mode on the LineageOS 24.0 user build (found in Phase 1 testing)
+## D-024 — ADB Trade-In Mode and first-run adb on the LineageOS 24.0 user build (verified in Phase 1)
 **2026-12-16.** Tested the jqssun image on the DELL: it boots to `sys.boot_completed=1` under QEMU/KVM with the
 recommended devices (`qemu-base` on CachyOS was missing `virtio-gpu-pci`, so `doctor` must detect that and ask for
 `qemu-desktop`). The image is a `user` build (`ro.build.type=user`), not userdebug. On first boot, before the
@@ -175,5 +175,52 @@ Android welcome screen (Setup Wizard) is finished, LineageOS puts adbd in ADB Tr
   will point to this. Headless-only machines (no screen, no GUI) cannot finish Android setup — documented honestly.
 - **Phase 5 impact:** the companion app install must wait for setup to be done, or we need a different system image
   (userdebug build or a tiny image patch). Recorded as an open design item for Phase 5.
-- **What is proven:** QEMU/KVM boot to `sys.boot_completed=1`; normal adb works after `tradeinmode evaluate`
-  (LineageOS `24.0-20261129-jqssun-virtio_x86_64`, Android 17, shell uid 2000).
+- **What is proven (Phase 1 end-to-end test, 2026-12-17):** QEMU/KVM boot to `sys.boot_completed=1`. Finishing
+  the LineageOS welcome screen (last page needs a swipe up) ends trade-in mode and sets `device_provisioned=1`,
+  `user_setup_complete=1`. Android then **turns adb off**, so the user must turn on Developer options > USB
+  debugging; the PC key must be allowed once in the "Allow USB debugging?" dialog (tick "Always allow"). After
+  that adb (uid 2000) works across reboots and restarts. `tradeinmode evaluate` unlocks adb for that boot only
+  and forces a factory reset on the next boot; Pocketdroid never calls it.
+- **What Pocketdroid shows:** `status` reports `setup_required` while trade-in blocks adb, `adb_unauthorized`
+  while the Allow dialog waits, and the CLI errors give the exact steps (README "First run").
+
+## D-025 — ARM apps and arm64 images (user question, 2026-12-17)
+**2026-12-17.** User asked: can we use an arm64 LineageOS image so ARM apps work, or add ARM emulation to the
+x86_64 build?
+- **arm64 image on x86_64 PC: no.** KVM/HVF/WHPX only run the same architecture at full speed; an arm64 guest on
+  x86_64 runs in QEMU TCG software emulation (about 12x slower than hardware; Android boot takes ~6–17 minutes
+  and the UI is not usable). Google's emulator team states arm64 system images are not supported on x86_64
+  hosts for the same reason. The arm64 image is for ARM64 hosts (Apple Silicon with HVF, Windows on ARM, ARM64
+  Linux with KVM) — Pocketdroid already offers `--arch arm64` there.
+- **x86_64 image has no ARM translator.** The jqssun LineageOS 24 x86_64 build is pure x86_64: ARM apps fail
+  with `INSTALL_FAILED_NO_MATCHING_ABIS` (jqssun issue #26 asks for libhoudini/libndk, no reply yet).
+- **Adding a translator is possible but not clean.** Google's Android 11–17 x86_64 **emulator** images carry
+  `libndk_translation` (arm64 only since Android 12); community projects extract it for Waydroid/redroid/Bliss
+  and some LineageOS 24 PC ports. It is proprietary Google/Intel code (not redistributable, not GPL), needs a
+  matching Android version and system image, has known hangs and license/expiry issues (Houdini), and gives
+  about half native speed. We must not bundle it in a GPL project.
+- **Decision:** keep the LineageOS images unmodified (no ARM bridge) for now. On x86_64 hosts, users get
+  x86_64 apps. ARM64 hosts run the arm64 image natively. We can look at an optional, clearly-labeled
+  "ARM app support (experimental)" download that the user fetches from Google's emulator image themselves in a
+  later phase (needs a legal and technical check first; not part of Phase 2). Document the limit in
+  `versions` and the GUI.
+
+## D-026 — Pocketdroid's own setup at creation, instead of the Android welcome screen (user idea, 2026-12-17)
+**2026-12-17.** User asked: could Pocketdroid show its own setup screen and ask questions at creation, so the
+instance is pre-set-up? **Answer: yes, that is the plan.**
+- At `create` (CLI and later the GUI wizard) Pocketdroid asks the few choices that matter: name, LineageOS
+  version, language, theme/display size, and later Google/microG and root (D-020). It does not need the user to
+  click through LineageOS's welcome screen.
+- Pre-setup step, run once right after the first boot of a new instance: Pocketdroid starts the instance, waits
+  for adb, finishes Android's welcome screen by sending input to the VM through QMP (screen capture, taps, swipe,
+  the same steps proven in the Phase 1 test), turns on USB debugging, and taps Allow on the adb key dialog.
+  Then it shuts the instance down and tells the user it is ready.
+- **Why this works:** Phase 1 proved every step can be done headlessly with QMP `screendump` + `input-send-event`
+  (used to finish the welcome screen, enable USB debugging, and allow the adb key on the DELL). It needs no
+  root, no image patch and no image rebuild, and it persists in the instance's userdata.
+- **Risks / fallback:** the screen flow can change in a future LineageOS version. The pre-setup step is pinned
+  to the tested LineageOS image versions (24.0 and 23.2) and checks each screen before acting. If it does not
+  match, Pocketdroid opens the window and asks the user to finish the screen once (current behavior).
+- **Where:** the helper (`first_run_setup` in the VM backend) and `create --prep`/default pre-setup come with
+  the GUI wizard (after Phase 2, once window mode on Windows is proven). Until then, the README explains the
+  manual steps.

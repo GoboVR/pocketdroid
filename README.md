@@ -18,8 +18,22 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phase 0 (research) only. There is no code yet.**
-> The research, architecture and decisions are written down in `docs/`. See [docs/STATUS.md](docs/STATUS.md).
+> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend) is done.** The GUI, Windows, macOS, installers,
+> add-ons and the companion app come in later phases. See [docs/STATUS.md](docs/STATUS.md) for what works now.
+
+## First run (first boot)
+
+When a new instance starts for the first time, Android opens its own welcome screen. Two things are needed
+before the Pocketdroid commands (`shell`, `install`, `screenshot`, ...) work:
+
+1. **Finish the Android welcome screen once** in the Android window. You can skip Google and Wi-Fi. Until you
+do, Android's trade-in mode blocks PC tools (`adb`).
+2. **Turn on USB debugging** in Android: Settings > About phone > tap **Build number** 7 times, then
+   Settings > System > Developer options > **USB debugging**. When Android asks "Allow USB debugging?", tick
+   "Always allow from this computer" and tap **Allow**.
+
+After that, adb works until you delete the instance. A future phase adds a Pocketdroid setup wizard that does
+these steps for you (see D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 ## Plan in one minute
 
