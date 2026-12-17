@@ -128,14 +128,14 @@ pub fn terminate_ours(pid: u32, marker: &str) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("taskkill")
+        let out = std::process::Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T"])
-            .status()
+            .output()
             .map_err(|e| {
                 PdError::new("vm_error", "Pocketdroid could not stop the virtual machine.")
                     .with_details(e.to_string())
             })?;
-        if status.success() {
+        if out.status.success() {
             Ok(())
         } else {
             Err(PdError::new("vm_error", "Pocketdroid could not stop the virtual machine."))
@@ -160,14 +160,14 @@ pub fn kill_ours(pid: u32, marker: &str) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("taskkill")
+        let out = std::process::Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .status()
+            .output()
             .map_err(|e| {
                 PdError::new("vm_error", "Pocketdroid could not stop the virtual machine.")
                     .with_details(e.to_string())
             })?;
-        if status.success() {
+        if out.status.success() {
             Ok(())
         } else {
             Err(PdError::new("vm_error", "Pocketdroid could not stop the virtual machine."))

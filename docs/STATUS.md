@@ -165,7 +165,12 @@ Work in this phase:
   `Setup: done`; a second `setup` said `already set up`. After a fresh start: `cmd locale get-device-locale` =
   `en-US`, `getprop persist.sys.timezone` = `UTC`, `cmd uimode night` = `Night mode: yes`,
   `user_setup_complete` = 1, `device_provisioned` = 1, `shell` worked as uid 2000.
-- RETRY_HOME_LINE
+- Retry on a finished instance (`SetupTest7` with `pre_setup_done` set back to false): `pocketdroid setup`
+  saw the home/lock screen, skipped the welcome screen, found adb already allowed, applied de-DE / light /
+  Europe/Berlin again with adb, stopped the instance and reported `SetupTest7 is ready. USB debugging is on and
+  this PC is allowed.`; `status` then showed `Setup: done`. The first try at this failed because the app drawer
+  in German sorts the Settings icon to a different position; this is why the adb-already-works fast path was
+  added.
 - The test instances and screen dumps were deleted afterwards.
 
 ### Found and fixed during the test
@@ -177,12 +182,17 @@ Work in this phase:
   appears.
 - `classify` for Protect and Language was fixed after pixel probes (use the empty part of the "Not now" card;
   Language needs the first-row text pixel).
+- Windows `taskkill` is now run with captured output, so a normal stop no longer prints harmless "could not be
+  terminated" lines to the user.
 
 ### Known limits after D-026
 - Only LineageOS 24.0 x86_64 at 1280x800 on Windows/WHPX (ROG) was tested with the automatic pre-setup.
   LineageOS 23.2 and arm64 images are not tested and may hit the fallback.
 - The Linux/DELL path and the window-mode fallback (finishing the welcome screen in a window by hand) were not
-  re-tested for D-026; the fallback message and the headless `setup` retry were tested.
+  re-tested for D-026; the fallback message, the headless `setup` retry, and an already-finished non-English
+  instance (adb fast path) were tested. If the user finishes the welcome screen by hand in a non-English
+  language *and* does not turn on USB debugging, the Settings icon position in that localized app drawer is
+  not handled; turning on USB debugging by hand or running `setup` after it uses the adb fast path.
 - Interactive prompts (`Language ... [en-US]:`) were not tested in a real TTY; non-interactive defaults and
   explicit flags were tested.
 - On Windows the default time zone is `UTC` unless `--timezone` or the prompt value is given (the host time

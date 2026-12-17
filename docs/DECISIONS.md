@@ -247,7 +247,9 @@ instance is pre-set-up? **Answer: yes, that is the plan.**
   manual steps only while setup is not finished. On mismatch the command returns a plain message that tells the
   user to finish the Android welcome screen in a window and run `pocketdroid setup "<name>"`. The new `setup`
   command runs the same steps on a stopped instance; if Android is already at the home or lock screen, the
-  welcome part is skipped and the Settings steps and saved options are applied.
+  welcome part is skipped, and if adb already works (USB debugging on, this PC allowed) the Settings steps are
+  skipped too and only the saved options are applied. taskkill output is captured so a normal stop does not
+  print harmless Windows errors.
 - The screen checks are pixel probes for the fixed 1280x800 layout. The flow is pinned to the tested LineageOS
   24.0 x86_64 image; 23.2 and other screen sizes are not tested and may fall back to the manual steps.
 

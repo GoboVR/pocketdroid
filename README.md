@@ -54,9 +54,10 @@ If the automatic setup cannot match the Android screen (for example a different 
   Settings > System > Developer options > **USB debugging**. When Android asks "Allow USB debugging?", tick
   "Always allow from this computer" and tap **Allow**.
 - You can also run `pocketdroid setup "<name>"` on a stopped instance to try the automatic steps again; if
-  Android is already at the home or lock screen, it skips the welcome screen and applies the saved language,
-  theme and time zone. `pocketdroid create --no-setup ...` skips the automatic setup completely and you do the
-  steps above by hand.
+  Android is already at the home or lock screen, it skips the welcome screen. If USB debugging and this PC's adb
+  key already work (for example after you did the steps above by hand), it also skips the Settings steps and
+  just applies the saved language, theme and time zone. `pocketdroid create --no-setup ...` skips the automatic
+  setup completely and you do the steps above by hand.
 
 The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800). Other LineageOS versions may need an
 update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
