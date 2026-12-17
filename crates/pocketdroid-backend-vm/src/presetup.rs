@@ -689,6 +689,15 @@ fn adb_shell(adb: &Path, serial: &str, args: &[&str]) -> Result<(bool, String, S
     adb_output_timeout(adb, serial, &v, Duration::from_secs(10))
 }
 
+/// True when adb already works (USB debugging is on and this PC is allowed).
+pub fn adb_ready(adb: &Path, serial: &str) -> bool {
+    adb_connect(adb, serial);
+    matches!(
+        adb_shell(adb, serial, &["shell", "echo", "ok"]),
+        Ok((true, out, _)) if out.trim() == "ok"
+    )
+}
+
 /// Wait until adb works, tapping "Always allow from this computer" + Allow when Android asks.
 pub fn allow_adb(
     ui: &mut dyn UiDriver,

@@ -122,10 +122,75 @@ All of these passed with the release build (16 unit tests pass on Windows too):
 - macOS: CI runner queued/cancelled; no local test.
 - No GUI, no installers, no GApps/microG/Magisk add-ons yet.
 
-## Next after Phase 2
-- Add the creation-time setup (D-026): Pocketdroid asks language, theme, time zone at create, then pre-sets-up
-  Android after the first boot (finish welcome screen, USB debugging, allow key, shut down) so the user does not
-  have to.
+## Creation-time pre-setup (D-026) (done, 2026-12-17)
+
+Work in this phase:
+- `InstanceConfig` gains `theme` (`dark`/`light`), `timezone` (IANA name) and `pre_setup_done` (default true for
+  older configs, false for new ones). `CreateRequest` gains `theme` and `timezone`; the core validates language,
+  theme and time zone names.
+- CLI: `create` prompts for language, theme and time zone when stdin is a terminal and not `--json`;
+  `--language`, `--theme`, `--timezone` skip the prompts. Non-interactive defaults are `en-US`, `dark` and `UTC`
+  (on Linux/macOS the default time zone is read from `TZ` or `/etc/localtime`). New `--no-setup` flag skips the
+  automatic setup; new `setup <name>` command retries it on a stopped instance. `status` shows Language, Theme,
+  Time zone and Setup; `start` shows the manual steps only while setup is not finished.
+- VM backend: new `presetup.rs` (`classify` pixel probes for the 1280x800 LineageOS screens, QMP input through
+  `UiDriver`, welcome wizard, Settings/USB debugging, adb Allow, `apply_settings`). `Qmp` gained
+  `screendump_ppm`, absolute mouse move/click/drag/slow-drag, scroll and key send; mock tests cover the QMP
+  message format and the setup state machine.
+- `first_run_setup` starts the instance headless, drives the welcome wizard (LineageOS 24.0, English/dark),
+  turns on USB debugging and allows the adb key, then applies the chosen language (`cmd locale
+  set-device-locale`), time zone (`cmd alarm set-timezone`) and theme (`cmd uimode night yes|no`) with adb,
+  checks each value plus `user_setup_complete=1` / `device_provisioned=1`, stops the instance and saves
+  `pre_setup_done`.
+- If a screen does not match, it stops the instance and returns `done=false` with a plain message (finish the
+  welcome screen in a window, then `pocketdroid setup <name>`). `setup` on an instance that is already at the
+  home or lock screen skips the welcome screen and continues with Settings, Allow and the saved options.
+- Screen checks are pinned to the tested LineageOS 24.0 x86_64 layout (1280x800). Optional debug aids:
+  `POCKETDROID_SETUP_DEBUG=1` logs the recognized screens; `POCKETDROID_SETUP_SHOTS=<dir>` saves each captured
+  screen as a PPM file.
+- Unit tests: 25 pass locally (`cargo test --workspace`: 12 core + 13 backend-vm).
+
+### End-to-end test on the ROG (Windows 11, WHPX, QEMU 11.1.0, LineageOS 24.0 x86_64)
+- `create --cpus 4 --ram 3072 --language de-DE --theme light --timezone Europe/Berlin SetupTest7`: the
+  automatic setup finished inside the same `create` call (welcome wizard → Settings → Developer options → USB
+  debugging → Allow → apply settings → stop). Output ended with `SetupTest7 is ready. USB debugging is on and
+  this PC is allowed.`; `status` showed `Language: de-DE`, `Theme: light`, `Time zone: Europe/Berlin`,
+  `Setup: done`, `State: stopped`.
+- Started `SetupTest7` again (`--headless`): `getprop persist.sys.locale` and `cmd locale get-device-locale` =
+  `de-DE`, `getprop persist.sys.timezone` = `Europe/Berlin`, `cmd uimode night` = `Night mode: no`,
+  `user_setup_complete` = 1, `device_provisioned` = 1, and `pocketdroid shell SetupTest7 -- id` worked as
+  `uid=2000(shell)` with no new Allow dialog. Stopped again.
+- `create --no-setup` (defaults en-US / dark / UTC): printed that automatic setup was skipped; `status` showed
+  `Setup: not finished`. `pocketdroid setup EmptyTest8` then ran the whole automatic setup and ended with
+  `Setup: done`; a second `setup` said `already set up`. After a fresh start: `cmd locale get-device-locale` =
+  `en-US`, `getprop persist.sys.timezone` = `UTC`, `cmd uimode night` = `Night mode: yes`,
+  `user_setup_complete` = 1, `device_provisioned` = 1, `shell` worked as uid 2000.
+- RETRY_HOME_LINE
+- The test instances and screen dumps were deleted afterwards.
+
+### Found and fixed during the test
+- The first automatic run stopped at the Settings screen: the first-open "Swipe up slowly to show the Taskbar"
+  hint made Settings look like the wizard's Protect screen, and mouse-wheel scrolling did not scroll. Fixed by
+  recognizing Settings (black background + left-pane icon) before the wizard checks, closing the hint with a tap
+  in the left pane, and using slow drags for About phone and Developer options.
+- Wizard taps sometimes landed while a screen was still settling; taps now retry until the expected screen
+  appears.
+- `classify` for Protect and Language was fixed after pixel probes (use the empty part of the "Not now" card;
+  Language needs the first-row text pixel).
+
+### Known limits after D-026
+- Only LineageOS 24.0 x86_64 at 1280x800 on Windows/WHPX (ROG) was tested with the automatic pre-setup.
+  LineageOS 23.2 and arm64 images are not tested and may hit the fallback.
+- The Linux/DELL path and the window-mode fallback (finishing the welcome screen in a window by hand) were not
+  re-tested for D-026; the fallback message and the headless `setup` retry were tested.
+- Interactive prompts (`Language ... [en-US]:`) were not tested in a real TTY; non-interactive defaults and
+  explicit flags were tested.
+- On Windows the default time zone is `UTC` unless `--timezone` or the prompt value is given (the host time
+  zone is only read on Unix via `TZ` or `/etc/localtime`).
+
+## Next
+- Start the Flutter GUI (Phase 3+ per the plan); its wizard can call the same `first_run_setup` and `setup`
+  backend calls.
 - Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
   GPUs; D-028).
-- Start the Flutter GUI (Phase 3+ per the plan).
+- Test the automatic pre-setup on LineageOS 23.2 and on the DELL (Linux/KVM) when those images are needed.

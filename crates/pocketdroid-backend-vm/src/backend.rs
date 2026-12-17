@@ -1001,29 +1001,35 @@ impl Backend for VmBackend {
         let serial = format!("127.0.0.1:{adb_port}");
         let shot_path = self.store.logs_dir().join(format!("{id}-setup.ppm"));
         let result = (|| -> Result<bool> {
-            let mut qmp = None;
-            for _ in 0..20 {
-                match Qmp::connect(qmp_port) {
-                    Ok(q) => {
-                        qmp = Some(q);
-                        break;
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(500)),
-                }
-            }
-            let qmp = qmp.ok_or_else(|| {
-                PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
-            })?;
-            let mut ui = QmpUi::new(qmp, cfg.width, cfg.height, shot_path.clone());
-            if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600))? {
-                return Ok(false);
-            }
-            if !presetup::run_settings(&mut ui, progress)? {
-                return Ok(false);
-            }
             let adb_bin = pocketdroid_core::adb::ensure_adb(&self.store, progress)?;
-            if !presetup::allow_adb(&mut ui, &adb_bin, &serial, progress)? {
-                return Ok(false);
+            if !presetup::adb_ready(&adb_bin, &serial) {
+                let mut qmp = None;
+                for _ in 0..20 {
+                    match Qmp::connect(qmp_port) {
+                        Ok(q) => {
+                            qmp = Some(q);
+                            break;
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                    }
+                }
+                let qmp = qmp.ok_or_else(|| {
+                    PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
+                })?;
+                let mut ui = QmpUi::new(qmp, cfg.width, cfg.height, shot_path.clone());
+                if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600))? {
+                    return Ok(false);
+                }
+                if !presetup::run_settings(&mut ui, progress)? {
+                    return Ok(false);
+                }
+                if !presetup::allow_adb(&mut ui, &adb_bin, &serial, progress)? {
+                    return Ok(false);
+                }
+            } else {
+                progress(ProgressEvent::Step(
+                    "USB debugging is already on and this PC is allowed.".into(),
+                ));
             }
             progress(ProgressEvent::Step(
                 "Applying language, theme and time zone…".into(),
