@@ -145,7 +145,38 @@ impl VmBackend {
             let avail = stat.f_bavail as u64 * stat.f_frsize as u64;
             Some(avail / (1024 * 1024 * 1024))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetDiskFreeSpaceExW(
+                    dir: *const u16,
+                    free_to_caller: *mut u64,
+                    total: *mut u64,
+                    total_free: *mut u64,
+                ) -> i32;
+            }
+            let wide: Vec<u16> = self
+                .store
+                .root
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut free = 0u64;
+            let mut total = 0u64;
+            let mut total_free = 0u64;
+            let ok = unsafe {
+                GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut total_free)
+            };
+            if ok == 0 {
+                None
+            } else {
+                Some(free / (1024 * 1024 * 1024))
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             None
         }
@@ -176,10 +207,15 @@ impl VmBackend {
         #[cfg(target_os = "windows")]
         {
             if guest_arch != catalog::host_guest_arch() {
-                Ok("tcg".into())
-            } else {
-                Ok("whpx".into())
+                return Ok("tcg".into());
             }
+            // Use WHPX only when it really works; otherwise Android would not start at all.
+            if let Ok(bin) = qemu::qemu_binary(guest_arch) {
+                if qemu::qemu_has_accel(&bin, "whpx") && qemu::accel_starts(&bin, "whpx") {
+                    return Ok("whpx".into());
+                }
+            }
+            Ok("tcg".into())
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
@@ -355,26 +391,32 @@ impl Backend for VmBackend {
         }
         #[cfg(target_os = "windows")]
         {
-            let has_whpx = qemu::qemu_binary(guest_arch)
-                .ok()
-                .and_then(|bin| {
-                    Command::new(bin).arg("-accel").arg("help").output().ok()
-                })
-                .map(|o| String::from_utf8_lossy(&o.stdout).contains("whpx"))
+            let whpx_fix = "Turn on Windows Hypervisor Platform: press Start, search for 'Turn Windows features on or off', tick 'Windows Hypervisor Platform', click OK and restart Windows (or run as administrator: dism /online /enable-feature /featurename:HypervisorPlatform /all).";
+            let bin = qemu::qemu_binary(guest_arch).ok();
+            let listed = bin
+                .as_deref()
+                .map(|b| qemu::qemu_has_accel(b, "whpx"))
                 .unwrap_or(false);
+            let works = matches!(&bin, Some(b) if listed && qemu::accel_starts(b, "whpx"));
             checks.push(HostCheck {
                 id: "accel".into(),
                 title: "Hardware acceleration (Windows Hypervisor Platform)".into(),
-                ok: has_whpx,
-                detail: if has_whpx {
-                    "QEMU supports Windows Hypervisor Platform (WHPX). If Android runs very slowly, turn on the Windows Hypervisor Platform feature and restart Windows.".into()
-                } else {
+                ok: works,
+                detail: if works {
+                    "WHPX is ready. Android runs at good speed.".into()
+                } else if bin.is_none() {
+                    "QEMU was not found, so hardware acceleration cannot be checked yet.".into()
+                } else if !listed {
                     "This QEMU build does not support Windows Hypervisor Platform (WHPX). Android will be very slow.".into()
-                },
-                fix: if has_whpx {
-                    None
                 } else {
-                    Some("Use a QEMU build for Windows with WHPX support.".into())
+                    "Windows Hypervisor Platform (WHPX) is turned off in Windows. Android can still start, but it will be very slow.".into()
+                },
+                fix: if works || bin.is_none() {
+                    None
+                } else if !listed {
+                    Some("Install QEMU for Windows from qemu.org or with: winget install SoftwareFreedomConservancy.QEMU".into())
+                } else {
+                    Some(whpx_fix.into())
                 },
                 fatal: false,
             });
@@ -664,16 +706,54 @@ impl Backend for VmBackend {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let child = Command::new(&qemu_bin)
-                .args(&args)
+            let qemu_log = self.store.logs_dir().join(format!("{id}-qemu.log"));
+            let log_file = fs::File::create(&qemu_log).ok();
+            let err_file = log_file.as_ref().and_then(|f| f.try_clone().ok());
+            let mut cmd = Command::new(&qemu_bin);
+            cmd.args(&args)
                 .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| {
-                    PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
-                })?;
+                .creation_flags(CREATE_NO_WINDOW);
+            match (&log_file, &err_file) {
+                (Some(o), Some(e)) => {
+                    cmd.stdout(o.try_clone().map_err(|e| {
+                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
+                    })?);
+                    cmd.stderr(e.try_clone().map_err(|e| {
+                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
+                    })?);
+                }
+                _ => {
+                    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                }
+            }
+            let mut child = cmd.spawn().map_err(|e| {
+                PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
+            })?;
+            // Catch a quick failure (missing WHPX, bad path, ...) and show the real reason.
+            let start = Instant::now();
+            let mut early_exit = None;
+            while start.elapsed() < Duration::from_millis(1500) {
+                match child.try_wait() {
+                    Ok(Some(st)) => {
+                        early_exit = Some(st);
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
+            if let Some(st) = early_exit {
+                drop(log_file);
+                drop(err_file);
+                let log = fs::read_to_string(&qemu_log).unwrap_or_default();
+                let _ = fs::remove_file(&qemu_log);
+                let text = if log.trim().is_empty() {
+                    format!("QEMU exited with {st} and wrote no message.")
+                } else {
+                    log
+                };
+                return Err(map_qemu_error(&text));
+            }
             pid = child.id();
             std::mem::forget(child);
         }
@@ -901,6 +981,11 @@ fn map_qemu_error(stderr: &str) -> PdError {
             .with_fix("Add your user to the kvm group (sudo usermod -aG kvm $USER), log out and back in. If /dev/kvm is missing, turn on virtualization in the BIOS.")
             .with_details(stderr.trim().to_string());
     }
+    if lower.contains("whpx") {
+        return PdError::new("no_accel", "Android could not start because Windows Hypervisor Platform (WHPX) is not ready.")
+            .with_fix("Turn on Windows Hypervisor Platform: press Start, search for 'Turn Windows features on or off', tick 'Windows Hypervisor Platform', click OK and restart Windows. Then try again.")
+            .with_details(stderr.trim().to_string());
+    }
     if lower.contains("virtio-gpu") && (lower.contains("not a valid device") || lower.contains("not found")) {
         return PdError::new("qemu_missing", "QEMU is missing a display part that Pocketdroid needs.")
             .with_fix("Install the QEMU desktop package: sudo pacman -S qemu-desktop (Arch/CachyOS) or sudo apt install qemu-system-x86 (Debian/Ubuntu).")
@@ -927,7 +1012,7 @@ fn qemu_fix_hint() -> String {
     } else if cfg!(target_os = "macos") {
         "Install QEMU with Homebrew: brew install qemu".into()
     } else {
-        "Reinstall QEMU with the full Windows package from qemu.org.".into()
+        "Install QEMU for Windows from qemu.org, or run: winget install SoftwareFreedomConservancy.QEMU".into()
     }
 }
 

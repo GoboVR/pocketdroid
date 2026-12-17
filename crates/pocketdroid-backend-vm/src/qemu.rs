@@ -204,11 +204,31 @@ pub fn qemu_binary(guest_arch: &str) -> Result<PathBuf> {
             }
         }
     }
+    // Standard install folders that are not always in the PATH of a new shell.
+    #[cfg(target_os = "windows")]
+    {
+        let pf = std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+        let c = pf.join("qemu").join(&name);
+        if c.is_file() {
+            return Ok(c);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for dir in ["/Applications/QEMU.app/Contents/MacOS", "/opt/homebrew/bin", "/usr/local/bin"] {
+            let c = Path::new(dir).join(&name);
+            if c.is_file() {
+                return Ok(c);
+            }
+        }
+    }
     Err(PdError::new(
         "qemu_missing",
         "Pocketdroid needs QEMU to run Android, but QEMU was not found on this PC.",
     )
-    .with_fix("Install QEMU with the full desktop modules (for example: sudo pacman -S qemu-desktop on Arch/CachyOS, or sudo apt install qemu-system-x86 on Debian/Ubuntu), then try again."))
+    .with_fix("Install QEMU with the full desktop modules (for example: sudo pacman -S qemu-desktop on Arch/CachyOS, sudo apt install qemu-system-x86 on Debian/Ubuntu, brew install qemu on macOS, or winget install SoftwareFreedomConservancy.QEMU on Windows), then try again."))
 }
 
 pub fn qemu_img_binary() -> Result<PathBuf> {
@@ -222,6 +242,25 @@ pub fn qemu_img_binary() -> Result<PathBuf> {
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
             let c = dir.join(&name);
+            if c.is_file() {
+                return Ok(c);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let pf = std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+        let c = pf.join("qemu").join(&name);
+        if c.is_file() {
+            return Ok(c);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for dir in ["/Applications/QEMU.app/Contents/MacOS", "/opt/homebrew/bin", "/usr/local/bin"] {
+            let c = Path::new(dir).join(&name);
             if c.is_file() {
                 return Ok(c);
             }
@@ -249,6 +288,9 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
             "/usr/share/edk2/aarch64/QEMU_CODE.fd",
             "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
             "/usr/local/share/qemu/edk2-aarch64-code.fd",
+            "/Applications/QEMU.app/Contents/Resources/qemu/share/edk2-aarch64-code.fd",
+            r"C:\Program Files\qemu\share\edk2-aarch64-code.fd",
+            r"C:\Program Files\qemu\share\edk2-arm-code.fd",
         ]
     } else {
         &[
@@ -260,6 +302,9 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
             "/usr/share/edk2/ovmf/OVMF_CODE.fd",
             "/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
             "/usr/local/share/qemu/edk2-x86_64-code.fd",
+            "/Applications/QEMU.app/Contents/Resources/qemu/share/edk2-x86_64-code.fd",
+            r"C:\Program Files\qemu\share\edk2-x86_64-code.fd",
+            r"C:\Program Files\qemu\share\edk2-i386-code.fd",
         ]
     };
     for c in candidates {
@@ -268,7 +313,68 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
             return Some(p.to_path_buf());
         }
     }
+    // QEMU installed in a custom folder on Windows.
+    #[cfg(target_os = "windows")]
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        let share = PathBuf::from(pf).join("qemu").join("share");
+        let names: &[&str] = if guest_arch == "arm64" {
+            &["edk2-aarch64-code.fd", "edk2-arm-code.fd"]
+        } else {
+            &["edk2-x86_64-code.fd", "edk2-i386-code.fd"]
+        };
+        for n in names {
+            let p = share.join(n);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     None
+}
+
+/// Ask QEMU whether this build lists the accelerator (for example `whpx`, `hvf`, `tcg`).
+pub fn qemu_has_accel(qemu_bin: &Path, accel: &str) -> bool {
+    match std::process::Command::new(qemu_bin).args(["-accel", "help"]).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|l| l.trim() == accel),
+        Err(_) => false,
+    }
+}
+
+/// True when QEMU can really start with this accelerator (probes by starting it paused).
+/// Needed because a QEMU build can list WHPX while the Windows feature is still turned off.
+#[cfg(target_os = "windows")]
+pub fn accel_starts(qemu_bin: &Path, accel: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let child = Command::new(qemu_bin)
+        .args([
+            "-machine", "q35", "-accel", accel, "-m", "64", "-nodefaults", "-display", "none", "-S",
+            "-serial", "none", "-monitor", "none",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return false,
+            Ok(None) if start.elapsed() >= std::time::Duration::from_millis(2500) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return true;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => {
+                let _ = child.kill();
+                return false;
+            }
+        }
+    }
 }
 
 /// Ask QEMU whether a device model exists in this build (catches partial distro packages).
