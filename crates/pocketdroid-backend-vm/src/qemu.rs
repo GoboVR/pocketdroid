@@ -287,7 +287,7 @@ pub fn qemu_has_device(qemu_bin: &Path, device: &str) -> bool {
             out.status.success()
                 && !text.contains("not found")
                 && !text.contains("No such device")
-                && text.contains("Driver")
+                && text.contains("options:")
         }
         Err(_) => false,
     }
