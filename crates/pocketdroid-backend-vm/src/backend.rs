@@ -2,18 +2,20 @@
 //! The QEMU virtual-machine backend.
 
 use crate::catalog::{self, ImageAsset};
+use crate::presetup::{self, QmpUi};
 use crate::qemu::{self, GpuMode, LaunchSpec};
 use crate::qmp::Qmp;
 use crate::runtime::{self, RuntimeInfo};
 use pocketdroid_core::backend::{
-    Backend, CreateRequest, HostCheck, InstanceState, ProgressEvent, ProgressSink, StartMode,
-    StartOptions, VersionInfo,
+    Backend, CreateRequest, HostCheck, InstanceState, ProgressEvent, ProgressSink, SetupOutcome,
+    StartMode, StartOptions, VersionInfo,
 };
 use pocketdroid_core::config::Store;
 use pocketdroid_core::download::{download, DownloadSpec};
 use pocketdroid_core::error::{PdError, Result};
 use pocketdroid_core::instance::{
-    ensure_name_free, find_instance, list_instances, load_instance_by_id, now_unix, save_instance,
+    ensure_name_free, find_instance, list_instances, load_instance_by_id, normalize_language,
+    normalize_theme, now_unix, save_instance, validate_language, validate_theme, validate_timezone,
     InstanceConfig,
 };
 use std::fs;
@@ -547,6 +549,20 @@ impl Backend for VmBackend {
             GpuMode::Software => "software",
             GpuMode::Auto => "auto",
         };
+        let language = if req.language.trim().is_empty() {
+            "en-US".to_string()
+        } else {
+            normalize_language(&req.language)
+        };
+        validate_language(&language)?;
+        let theme = normalize_theme(&req.theme);
+        validate_theme(&theme)?;
+        let timezone = if req.timezone.trim().is_empty() {
+            "UTC".to_string()
+        } else {
+            req.timezone.trim().to_string()
+        };
+        validate_timezone(&timezone)?;
 
         let base = self.ensure_image(asset, progress)?;
 
@@ -559,9 +575,9 @@ impl Backend for VmBackend {
             req.storage_gb,
         )?;
         cfg.gpu_mode = gpu_mode.to_string();
-        if !req.language.trim().is_empty() {
-            cfg.language = req.language.trim().to_string();
-        }
+        cfg.language = language;
+        cfg.theme = theme;
+        cfg.timezone = timezone;
         let dir = self.store.instance_dir(&cfg.id);
         fs::create_dir_all(&dir)?;
 
@@ -887,6 +903,9 @@ impl Backend for VmBackend {
         cfg.dpi = src.dpi;
         cfg.gpu_mode = src.gpu_mode.clone();
         cfg.language = src.language.clone();
+        cfg.theme = src.theme.clone();
+        cfg.timezone = src.timezone.clone();
+        cfg.pre_setup_done = src.pre_setup_done;
         let src_dir = self.store.instance_dir(&src.id);
         let dst_dir = self.store.instance_dir(&cfg.id);
         fs::create_dir_all(&dst_dir)?;
@@ -936,6 +955,125 @@ impl Backend for VmBackend {
         } else {
             None
         })
+    }
+
+    fn first_run_setup(&self, id: &str, progress: ProgressSink) -> Result<SetupOutcome> {
+        let mut cfg = load_instance_by_id(&self.store, id)?;
+        if cfg.pre_setup_done {
+            return Ok(SetupOutcome {
+                done: true,
+                message: format!("{} is already set up.", cfg.name),
+            });
+        }
+        if let Err(e) = validate_language(&cfg.language) {
+            return Ok(SetupOutcome {
+                done: false,
+                message: format!("The language setting is not valid: {}", e.message),
+            });
+        }
+        if let Err(e) = validate_theme(&cfg.theme) {
+            return Ok(SetupOutcome {
+                done: false,
+                message: format!("The theme setting is not valid: {}", e.message),
+            });
+        }
+        if let Err(e) = validate_timezone(&cfg.timezone) {
+            return Ok(SetupOutcome {
+                done: false,
+                message: format!("The time zone setting is not valid: {}", e.message),
+            });
+        }
+        progress(ProgressEvent::Step(
+            "Starting Android for the first-time setup (this takes a few minutes)…".into(),
+        ));
+        let state = self.start_instance(
+            id,
+            &StartOptions {
+                mode: StartMode::Headless,
+            },
+        )?;
+        let qmp_port = state.qmp_port.ok_or_else(|| {
+            PdError::new("vm_error", "Android started without a control port.")
+        })?;
+        let adb_port = state.adb_port.ok_or_else(|| {
+            PdError::new("vm_error", "Android started without an adb port.")
+        })?;
+        let serial = format!("127.0.0.1:{adb_port}");
+        let shot_path = self.store.logs_dir().join(format!("{id}-setup.ppm"));
+        let result = (|| -> Result<bool> {
+            let mut qmp = None;
+            for _ in 0..20 {
+                match Qmp::connect(qmp_port) {
+                    Ok(q) => {
+                        qmp = Some(q);
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                }
+            }
+            let qmp = qmp.ok_or_else(|| {
+                PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
+            })?;
+            let mut ui = QmpUi::new(qmp, cfg.width, cfg.height, shot_path.clone());
+            if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600))? {
+                return Ok(false);
+            }
+            if !presetup::run_settings(&mut ui, progress)? {
+                return Ok(false);
+            }
+            let adb_bin = pocketdroid_core::adb::ensure_adb(&self.store, progress)?;
+            if !presetup::allow_adb(&mut ui, &adb_bin, &serial, progress)? {
+                return Ok(false);
+            }
+            progress(ProgressEvent::Step(
+                "Applying language, theme and time zone…".into(),
+            ));
+            if !presetup::apply_settings(&adb_bin, &serial, &cfg)? {
+                return Ok(false);
+            }
+            Ok(true)
+        })();
+        let _ = fs::remove_file(&shot_path);
+        // Always shut the instance down after the setup attempt.
+        let _ = self.stop_instance(id);
+        match result {
+            Ok(true) => {
+                cfg.pre_setup_done = true;
+                cfg.updated_at = now_unix();
+                save_instance(&self.store, &cfg)?;
+                Ok(SetupOutcome {
+                    done: true,
+                    message: format!(
+                        "{} is ready. USB debugging is on and this PC is allowed.",
+                        cfg.name
+                    ),
+                })
+            }
+            Ok(false) => {
+                cfg.pre_setup_done = false;
+                cfg.updated_at = now_unix();
+                let _ = save_instance(&self.store, &cfg);
+                Ok(SetupOutcome {
+                    done: false,
+                    message: format!(
+                        "Pocketdroid could not finish the automatic setup of \"{}\". Start it with a window and finish the Android welcome screen once, then turn on USB debugging (Settings > About phone > tap Build number 7 times, Settings > System > Developer options > USB debugging) and tap Allow. You can also run `pocketdroid setup \"{}\"` to try again.",
+                        cfg.name, cfg.name
+                    ),
+                })
+            }
+            Err(e) => {
+                cfg.pre_setup_done = false;
+                cfg.updated_at = now_unix();
+                let _ = save_instance(&self.store, &cfg);
+                Ok(SetupOutcome {
+                    done: false,
+                    message: format!(
+                        "Pocketdroid could not finish the automatic setup of \"{}\": {}. Start it with a window and finish the Android welcome screen once.",
+                        cfg.name, e.message
+                    ),
+                })
+            }
+        }
     }
 }
 

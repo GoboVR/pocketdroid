@@ -11,6 +11,9 @@ use pocketdroid_core::adb;
 use pocketdroid_core::backend::{Backend, CreateRequest, ProgressEvent, StartMode, StartOptions};
 use pocketdroid_core::config::Store;
 use pocketdroid_core::error::{PdError, Result};
+use pocketdroid_core::instance::{
+    normalize_language, normalize_theme, validate_language, validate_theme, validate_timezone,
+};
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{IsTerminal, Write};
@@ -131,7 +134,12 @@ fn run(cli: Cli) -> Result<()> {
             storage,
             gpu,
             language,
+            theme,
+            timezone,
+            no_setup,
         } => {
+            let (language, theme, timezone) =
+                ask_create_options(language, theme, timezone, json)?;
             let default_cpus = std::thread::available_parallelism()
                 .map(|n| n.get() as u32)
                 .unwrap_or(2)
@@ -144,25 +152,67 @@ fn run(cli: Cli) -> Result<()> {
                 ram_mb: ram.unwrap_or(3072),
                 storage_gb: storage.unwrap_or(16),
                 gpu_mode: gpu.unwrap_or_else(|| "auto".into()),
-                language: language.unwrap_or_else(|| "en-US".into()),
+                language,
+                theme,
+                timezone,
             };
             let mut printer = ProgressPrinter::new(json);
-            let cfg = {
+            let mut cfg = {
                 let mut sink = printer.sink();
                 backend.create_instance(&req, &mut sink)?
             };
             printer.end_line();
+            let mut setup_json = Value::Null;
+            let mut setup_done = false;
+            if !no_setup {
+                let outcome = {
+                    let mut sink = printer.sink();
+                    backend.first_run_setup(&cfg.id, &mut sink)
+                };
+                printer.end_line();
+                match outcome {
+                    Ok(o) => {
+                        setup_done = o.done;
+                        setup_json = json!({"done": o.done, "message": o.message});
+                        if !json {
+                            if o.done {
+                                println!("{}", o.message);
+                            } else {
+                                eprintln!("Note: {}", o.message);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        setup_json = json!({"done": false, "message": e.message});
+                        if !json {
+                            eprintln!("Note: automatic setup could not run: {}", e.message);
+                            eprintln!("Start it with a window and finish the Android welcome screen once.");
+                        }
+                    }
+                }
+                cfg.pre_setup_done = setup_done;
+            }
             if json {
-                print_json(&json!({"ok": true, "instance": instance_json(&cfg, None)}));
+                print_json(&json!({
+                    "ok": true,
+                    "instance": instance_json(&cfg, None),
+                    "setup": setup_json
+                }));
             } else {
                 println!(
                     "Created \"{}\" (LineageOS {} / Android {}, {} cores, {} MB memory, {} GB storage).",
                     cfg.name, cfg.version_id, cfg.arch, cfg.cpus, cfg.ram_mb, cfg.storage_gb
                 );
                 println!("Start it with: pocketdroid start \"{}\"", cfg.name);
+                if no_setup {
+                    println!("Automatic setup was skipped. Finish the Android welcome screen once in the window, then turn on USB debugging.");
+                } else if !setup_done {
+                    println!("Automatic setup did not finish. Finish the Android welcome screen once in the window, then run `pocketdroid setup \"{}\"` to try again.", cfg.name);
+                }
             }
             Ok(())
         }
+        Cmd::Setup { instance } => cmd_setup(&backend, &instance, json),
         Cmd::Start { instance, headless } => cmd_start(&backend, &instance, headless, json),
         Cmd::Stop { instance } => {
             let cfg = resolve(&backend, &instance)?;
@@ -296,6 +346,9 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         "storage_gb": cfg.storage_gb,
         "gpu_mode": cfg.gpu_mode,
         "language": cfg.language,
+        "theme": cfg.theme,
+        "timezone": cfg.timezone,
+        "pre_setup_done": cfg.pre_setup_done,
         "created_at": cfg.created_at,
     });
     if let Some(s) = state {
@@ -402,10 +455,49 @@ fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) ->
     } else {
         println!("The Android window will open. First boot can take a few minutes.");
     }
-    println!("On the first start, finish the Android welcome screen once in the window.");
-    println!("Then turn on USB debugging: Settings > About phone > tap Build number 7 times,");
-    println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
+    if cfg.pre_setup_done {
+        println!("Android is already set up. adb works after Android finishes booting.");
+    } else {
+        println!("On the first start, finish the Android welcome screen once in the window.");
+        println!("Then turn on USB debugging: Settings > About phone > tap Build number 7 times,");
+        println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
+        println!("Tip: `pocketdroid setup \"{}\"` can do these steps for you.", cfg.name);
+    }
     Ok(())
+}
+
+fn cmd_setup(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
+    let cfg = resolve(backend, instance)?;
+    if backend.instance_state(&cfg.id)?.running {
+        return Err(PdError::new(
+            "already_running",
+            format!("{} is running.", cfg.name),
+        )
+        .with_fix(format!("Stop it first with `pocketdroid stop \"{}\"`.", cfg.name)));
+    }
+    let mut printer = ProgressPrinter::new(json);
+    let outcome = {
+        let mut sink = printer.sink();
+        backend.first_run_setup(&cfg.id, &mut sink)
+    };
+    printer.end_line();
+    match outcome {
+        Ok(o) => {
+            if json {
+                print_json(&json!({
+                    "ok": true,
+                    "instance": cfg.name,
+                    "setup": {"done": o.done, "message": o.message}
+                }));
+            } else if o.done {
+                println!("{}", o.message);
+            } else {
+                eprintln!("Note: {}", o.message);
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn state_label(state: &pocketdroid_core::backend::InstanceState) -> &'static str {
@@ -469,6 +561,17 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             println!("Name:      {}", cfg.name);
             println!("Id:        {}", cfg.id);
             println!("Version:   {} ({})", cfg.version_id, cfg.arch);
+            println!("Language:  {}", cfg.language);
+            println!("Theme:     {}", cfg.theme);
+            println!("Time zone: {}", cfg.timezone);
+            println!(
+                "Setup:     {}",
+                if cfg.pre_setup_done {
+                    "done"
+                } else {
+                    "not finished (run `pocketdroid setup <name>`)"
+                }
+            );
             println!("State:     {}", state_label(&state));
             if let Some(pid) = state.pid {
                 println!("Process:   {pid}");
@@ -586,6 +689,113 @@ fn cmd_info(backend: &VmBackend, json: bool) -> Result<()> {
         println!("Logs:          {}", backend.store.logs_dir().display());
     }
     Ok(())
+}
+
+fn host_timezone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim().trim_start_matches(':');
+        if validate_timezone(tz).is_ok() {
+            return tz.to_string();
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(link) = std::fs::read_link("/etc/localtime") {
+            let s = link.to_string_lossy();
+            if let Some(pos) = s.find("zoneinfo/") {
+                let tz = &s[pos + "zoneinfo/".len()..];
+                if validate_timezone(tz).is_ok() {
+                    return tz.to_string();
+                }
+            }
+        }
+    }
+    "UTC".to_string()
+}
+
+fn prompt_value(label: &str, default: &str) -> String {
+    eprint!("{label} [{default}]: ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => default.to_string(),
+        Ok(_) => {
+            let t = line.trim();
+            if t.is_empty() {
+                default.to_string()
+            } else {
+                t.to_string()
+            }
+        }
+    }
+}
+
+fn ask_create_options(
+    language: Option<String>,
+    theme: Option<String>,
+    timezone: Option<String>,
+    json: bool,
+) -> Result<(String, String, String)> {
+    let interactive = !json && std::io::stdin().is_terminal();
+    let default_tz = host_timezone();
+    let mut language = language.unwrap_or_default();
+    let mut theme = theme.unwrap_or_default();
+    let mut timezone = timezone.unwrap_or_default();
+
+    if interactive {
+        if language.trim().is_empty() {
+            loop {
+                let v = prompt_value("Language (for example en-US or de-DE)", "en-US");
+                let n = normalize_language(&v);
+                if validate_language(&n).is_ok() {
+                    language = n;
+                    break;
+                }
+                eprintln!("Use a language tag such as en-US or de-DE.");
+            }
+        }
+        if theme.trim().is_empty() {
+            loop {
+                let v = prompt_value("Theme (dark or light)", "dark");
+                let n = normalize_theme(&v);
+                if validate_theme(&n).is_ok() {
+                    theme = n;
+                    break;
+                }
+                eprintln!("Use dark or light.");
+            }
+        }
+        if timezone.trim().is_empty() {
+            loop {
+                let v = prompt_value(
+                    "Time zone (for example Europe/Berlin or UTC)",
+                    &default_tz,
+                );
+                let n = v.trim().to_string();
+                if validate_timezone(&n).is_ok() {
+                    timezone = n;
+                    break;
+                }
+                eprintln!("Use a time zone name such as Europe/Berlin or UTC.");
+            }
+        }
+    }
+    if language.trim().is_empty() {
+        language = "en-US".to_string();
+    }
+    if theme.trim().is_empty() {
+        theme = "dark".to_string();
+    }
+    if timezone.trim().is_empty() {
+        timezone = default_tz;
+    }
+    let language = normalize_language(&language);
+    let theme = normalize_theme(&theme);
+    let timezone = timezone.trim().to_string();
+    validate_language(&language)?;
+    validate_theme(&theme)?;
+    validate_timezone(&timezone)?;
+    Ok((language, theme, timezone))
 }
 
 fn confirm(question: &str) -> Result<bool> {

@@ -44,6 +44,10 @@ pub struct CreateRequest {
     /// `auto`, `hardware` or `software`.
     pub gpu_mode: String,
     pub language: String,
+    /// `dark` or `light`.
+    pub theme: String,
+    /// IANA time zone name, for example `Europe/Berlin`.
+    pub timezone: String,
 }
 
 impl Default for CreateRequest {
@@ -57,8 +61,18 @@ impl Default for CreateRequest {
             storage_gb: 16,
             gpu_mode: "auto".to_string(),
             language: "en-US".to_string(),
+            theme: "dark".to_string(),
+            timezone: "UTC".to_string(),
         }
     }
+}
+
+/// Result of the automatic first-run setup (D-026).
+pub struct SetupOutcome {
+    /// True when Android is set up and adb works.
+    pub done: bool,
+    /// Plain-language result for the user.
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -139,4 +153,10 @@ pub trait Backend {
 
     /// The adb serial (`127.0.0.1:<port>`) of a running instance, or `None` when stopped.
     fn adb_serial(&self, id: &str) -> Result<Option<String>>;
+
+    /// Finish Android's first-run setup automatically (D-026): start the instance headless,
+    /// drive the welcome screen through QMP, turn on USB debugging, tap Allow, apply the
+    /// chosen language/theme/time zone, then shut down. Returns `done: false` with a plain
+    /// message when the screen flow did not match (the user can finish it in a window).
+    fn first_run_setup(&self, id: &str, progress: ProgressSink) -> Result<SetupOutcome>;
 }

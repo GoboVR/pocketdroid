@@ -5,6 +5,7 @@ use pocketdroid_core::error::{PdError, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
 pub struct Qmp {
@@ -105,6 +106,89 @@ impl Qmp {
             .unwrap_or("unknown")
             .to_string())
     }
+
+    /// Save the current Android screen as a PPM (P6) image.
+    pub fn screendump_ppm(&mut self, path: &Path) -> Result<()> {
+        let args = json!({
+            "filename": path.to_string_lossy(),
+            "format": "ppm"
+        });
+        self.execute("screendump", Some(args)).map(|_| ())
+    }
+
+    fn send_events(&mut self, events: Value) -> Result<()> {
+        self.execute("input-send-event", Some(json!({ "events": events })))
+            .map(|_| ())
+    }
+
+    /// Move the virtual pointer to a screen pixel (the guest screen is `width` x `height`).
+    pub fn move_abs(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<()> {
+        let ax = (x as u64 * 32767 / width.max(1) as u64) as i64;
+        let ay = (y as u64 * 32767 / height.max(1) as u64) as i64;
+        self.send_events(json!([
+            {"type": "abs", "data": {"axis": "x", "value": ax}},
+            {"type": "abs", "data": {"axis": "y", "value": ay}}
+        ]))
+    }
+
+    fn button(&mut self, button: &str, down: bool) -> Result<()> {
+        self.send_events(json!([
+            {"type": "btn", "data": {"down": down, "button": button}}
+        ]))
+    }
+
+    /// Tap a screen pixel with the left mouse button.
+    pub fn click_abs(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<()> {
+        self.move_abs(x, y, width, height)?;
+        std::thread::sleep(Duration::from_millis(180));
+        self.button("left", true)?;
+        std::thread::sleep(Duration::from_millis(100));
+        self.button("left", false)
+    }
+
+    /// Drag the pointer from one screen pixel to another (for swipes and scrolling).
+    pub fn drag_abs(
+        &mut self,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        width: u32,
+        height: u32,
+        steps: u32,
+    ) -> Result<()> {
+        let steps = steps.max(1);
+        self.move_abs(x1, y1, width, height)?;
+        std::thread::sleep(Duration::from_millis(180));
+        self.button("left", true)?;
+        std::thread::sleep(Duration::from_millis(120));
+        for i in 1..=steps {
+            let x = x1 as i64 + (x2 as i64 - x1 as i64) * i as i64 / steps as i64;
+            let y = y1 as i64 + (y2 as i64 - y1 as i64) * i as i64 / steps as i64;
+            self.move_abs(x.max(0) as u32, y.max(0) as u32, width, height)?;
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        self.button("left", false)
+    }
+
+    /// Send mouse wheel ticks at a screen pixel (positive = down).
+    pub fn scroll_abs(&mut self, x: u32, y: u32, width: u32, height: u32, ticks: i32) -> Result<()> {
+        self.move_abs(x, y, width, height)?;
+        std::thread::sleep(Duration::from_millis(180));
+        let button = if ticks > 0 { "wheel-down" } else { "wheel-up" };
+        for _ in 0..ticks.abs() {
+            self.button(button, true)?;
+            self.button(button, false)?;
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        Ok(())
+    }
+
+    /// Press and release one key by QEMU qcode name (for example `power` or `ret`).
+    pub fn send_key(&mut self, qcode: &str) -> Result<()> {
+        let args = json!({"keys": [{"type": "qcode", "data": qcode}]});
+        self.execute("send-key", Some(args)).map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -139,5 +223,38 @@ mod tests {
         qmp.stop_vm().unwrap();
         qmp.cont_vm().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn sends_screendump_and_input_events() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut w = stream;
+            w.write_all(b"{\"QMP\":{\"version\":{}}}\n").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap(); // qmp_capabilities
+            w.write_all(b"{\"return\":{}}\n").unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                seen.push(line.clone());
+                w.write_all(b"{\"return\":{}}\n").unwrap();
+            }
+            seen
+        });
+        let mut qmp = Qmp::connect(port).unwrap();
+        qmp.screendump_ppm(Path::new("screen.ppm")).unwrap();
+        qmp.move_abs(640, 400, 1280, 800).unwrap();
+        qmp.button("left", true).unwrap();
+        qmp.send_key("power").unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[0].contains("screendump") && seen[0].contains("ppm"));
+        assert!(seen[1].contains("abs") && seen[1].contains("16383"));
+        assert!(seen[2].contains("btn") && seen[2].contains("left"));
+        assert!(seen[3].contains("send-key") && seen[3].contains("power"));
     }
 }

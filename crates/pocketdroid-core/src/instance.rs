@@ -32,10 +32,31 @@ pub struct InstanceConfig {
     /// `auto`, `hardware` or `software`.
     pub gpu_mode: String,
     pub language: String,
+    /// `dark` or `light` (applied during the creation-time pre-setup).
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// IANA time zone name, for example `Europe/Berlin`.
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+    /// True after the automatic first-run setup finished (or for older instances that were set up by hand).
+    #[serde(default = "default_true")]
+    pub pre_setup_done: bool,
     /// Random per-instance key for Pocketdroid Link (hex). Never logged.
     pub link_secret: String,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
+fn default_timezone() -> String {
+    "UTC".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl InstanceConfig {
@@ -68,11 +89,75 @@ impl InstanceConfig {
             dpi: 240,
             gpu_mode: "auto".to_string(),
             language: "en-US".to_string(),
+            theme: "dark".to_string(),
+            timezone: "UTC".to_string(),
+            pre_setup_done: false,
             link_secret,
             created_at: now,
             updated_at: now,
         })
     }
+}
+
+/// Theme choices: `dark` or `light`.
+pub fn normalize_theme(theme: &str) -> String {
+    theme.trim().to_ascii_lowercase()
+}
+
+pub fn validate_theme(theme: &str) -> Result<()> {
+    match normalize_theme(theme).as_str() {
+        "dark" | "light" => Ok(()),
+        _ => Err(PdError::new(
+            "invalid_config",
+            "Choose the theme dark or light.",
+        )),
+    }
+}
+
+/// Language tags such as `en-US`, `de-DE` or `pt-BR`.
+pub fn normalize_language(language: &str) -> String {
+    language.trim().replace('_', "-")
+}
+
+pub fn validate_language(language: &str) -> Result<()> {
+    let lang = normalize_language(language);
+    if lang.len() < 2 || lang.len() > 16 {
+        return Err(PdError::new(
+            "invalid_config",
+            "Use a language tag such as en-US or de-DE.",
+        ));
+    }
+    let ok = lang
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !ok || lang.starts_with('-') || lang.ends_with('-') || lang.contains("--") {
+        return Err(PdError::new(
+            "invalid_config",
+            "Use a language tag such as en-US or de-DE.",
+        ));
+    }
+    Ok(())
+}
+
+/// IANA time zone names such as `Europe/Berlin`, `UTC` or `America/New_York`.
+pub fn validate_timezone(timezone: &str) -> Result<()> {
+    let tz = timezone.trim();
+    if tz.is_empty() || tz.len() > 64 {
+        return Err(PdError::new(
+            "invalid_config",
+            "Use a time zone name such as Europe/Berlin or UTC.",
+        ));
+    }
+    let ok = tz
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'));
+    if !ok || tz.starts_with('/') || tz.ends_with('/') || tz.contains("//") {
+        return Err(PdError::new(
+            "invalid_config",
+            "Use a time zone name such as Europe/Berlin or UTC.",
+        ));
+    }
+    Ok(())
 }
 
 /// Instance names are shown in the UI and used as folder-free identifiers.
@@ -209,6 +294,50 @@ mod tests {
         assert!(validate_name("bad/name").is_err());
         assert!(validate_name("..").is_err());
         assert!(validate_name(&"a".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn theme_language_timezone_are_validated() {
+        assert!(validate_theme("dark").is_ok());
+        assert!(validate_theme("Light").is_ok());
+        assert!(validate_theme("blue").is_err());
+        assert!(validate_language("en-US").is_ok());
+        assert!(validate_language("de_DE").is_ok());
+        assert_eq!(normalize_language("de_DE"), "de-DE");
+        assert!(validate_language("x").is_err());
+        assert!(validate_language("en US").is_err());
+        assert!(validate_timezone("Europe/Berlin").is_ok());
+        assert!(validate_timezone("UTC").is_ok());
+        assert!(validate_timezone("America/Argentina/Buenos_Aires").is_ok());
+        assert!(validate_timezone("Etc/GMT+5").is_ok());
+        assert!(validate_timezone("").is_err());
+        assert!(validate_timezone("Europe Berlin").is_err());
+        assert!(validate_timezone("/Europe/Berlin").is_err());
+    }
+
+    #[test]
+    fn old_instance_files_get_new_defaults() {
+        let old = r#"
+id = "11111111-1111-1111-1111-111111111111"
+name = "Old"
+version_id = "lineage-24.0"
+arch = "x86_64"
+cpus = 2
+ram_mb = 3072
+storage_gb = 16
+width = 1280
+height = 800
+dpi = 240
+gpu_mode = "auto"
+language = "en-US"
+link_secret = "abc"
+created_at = 1
+updated_at = 1
+"#;
+        let cfg: InstanceConfig = toml::from_str(old).unwrap();
+        assert_eq!(cfg.theme, "dark");
+        assert_eq!(cfg.timezone, "UTC");
+        assert!(cfg.pre_setup_done);
     }
 
     #[test]

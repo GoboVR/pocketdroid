@@ -57,7 +57,19 @@ pub enum Cmd {
         /// Language, for example en-US
         #[arg(long)]
         language: Option<String>,
+        /// Theme: dark or light (default: dark)
+        #[arg(long)]
+        theme: Option<String>,
+        /// Time zone name, for example Europe/Berlin (default: this PC's time zone)
+        #[arg(long)]
+        timezone: Option<String>,
+        /// Skip the automatic first-run setup (finish the Android welcome screen yourself)
+        #[arg(long)]
+        no_setup: bool,
     },
+
+    /// Finish the automatic first-run setup of an instance (welcome screen, USB debugging, Allow)
+    Setup { instance: String },
 
     /// Start an Android instance
     Start {

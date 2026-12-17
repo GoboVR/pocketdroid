@@ -1,0 +1,963 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Creation-time pre-setup (D-026): drive Android's welcome screen through QMP,
+//! turn on USB debugging, tap Allow, apply language/theme/time zone and shut down.
+
+use crate::qmp::Qmp;
+use pocketdroid_core::adb::{adb_connect, adb_output_timeout};
+use pocketdroid_core::backend::ProgressEvent;
+use pocketdroid_core::error::{PdError, Result};
+use pocketdroid_core::instance::InstanceConfig;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// A screen capture in RGB (from a PPM P6 image).
+#[derive(Debug, Clone)]
+pub struct Screen {
+    pub width: u32,
+    pub height: u32,
+    /// 3 bytes (R, G, B) per pixel, row by row.
+    pub rgb: Vec<u8>,
+}
+
+impl Screen {
+    /// Parse a binary PPM (P6, max value 255) image.
+    pub fn parse_ppm(bytes: &[u8]) -> Result<Screen> {
+        let mut pos = 0usize;
+        let mut tokens: Vec<String> = Vec::new();
+        while tokens.len() < 4 {
+            loop {
+                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                }
+                if pos < bytes.len() && bytes[pos] == b'#' {
+                    while pos < bytes.len() && bytes[pos] != b'\n' {
+                        pos += 1;
+                    }
+                    continue;
+                }
+                break;
+            }
+            let start = pos;
+            while pos < bytes.len() && !bytes[pos].is_ascii_whitespace() && bytes[pos] != b'#' {
+                pos += 1;
+            }
+            if start == pos {
+                return Err(PdError::new("vm_error", "The Android screen image was not readable."));
+            }
+            tokens.push(String::from_utf8_lossy(&bytes[start..pos]).to_string());
+        }
+        if tokens[0] != "P6" {
+            return Err(PdError::new("vm_error", "The Android screen image is not a PPM image."));
+        }
+        let width: u32 = tokens[1].parse().map_err(|_| {
+            PdError::new("vm_error", "The Android screen image has a bad width.")
+        })?;
+        let height: u32 = tokens[2].parse().map_err(|_| {
+            PdError::new("vm_error", "The Android screen image has a bad height.")
+        })?;
+        let maxval: u32 = tokens[3].parse().map_err(|_| {
+            PdError::new("vm_error", "The Android screen image has a bad color depth.")
+        })?;
+        if maxval != 255 || width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return Err(PdError::new("vm_error", "The Android screen image has an unsupported size."));
+        }
+        // Exactly one whitespace character separates the header from the pixels.
+        if pos < bytes.len() && bytes[pos] == b'\r' {
+            pos += 1;
+        }
+        if pos < bytes.len() && bytes[pos] == b'\n' {
+            pos += 1;
+        } else if pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        let need = width as usize * height as usize * 3;
+        if bytes.len() < pos + need {
+            return Err(PdError::new("vm_error", "The Android screen image is incomplete."));
+        }
+        Ok(Screen {
+            width,
+            height,
+            rgb: bytes[pos..pos + need].to_vec(),
+        })
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> (u8, u8, u8) {
+        if x >= self.width || y >= self.height {
+            return (0, 0, 0);
+        }
+        let i = ((y * self.width + x) * 3) as usize;
+        (self.rgb[i], self.rgb[i + 1], self.rgb[i + 2])
+    }
+}
+
+/// The screens the pre-setup knows how to recognize (LineageOS 24.0, 1280x800).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenKind {
+    Welcome,
+    Language,
+    DateTime,
+    Restore,
+    Location,
+    Lineage,
+    Protect,
+    SkipLockDialog,
+    Theme,
+    Navigation,
+    Finishing,
+    Home,
+    Settings,
+    DevOptions,
+    AllowDialog,
+    Unknown,
+}
+
+fn sum(p: (u8, u8, u8)) -> i32 {
+    p.0 as i32 + p.1 as i32 + p.2 as i32
+}
+
+fn bright(p: (u8, u8, u8)) -> bool {
+    sum(p) > 350
+}
+
+fn dark(p: (u8, u8, u8)) -> bool {
+    sum(p) < 100
+}
+
+fn near_black(p: (u8, u8, u8)) -> bool {
+    sum(p) < 20
+}
+
+fn card(p: (u8, u8, u8)) -> bool {
+    let s = sum(p);
+    let max = p.0.max(p.1).max(p.2) as i32;
+    let min = p.0.min(p.1).min(p.2) as i32;
+    (100..=180).contains(&s) && max - min < 25
+}
+
+fn tealish(p: (u8, u8, u8)) -> bool {
+    let (r, g, b) = (p.0 as i32, p.1 as i32, p.2 as i32);
+    g > r + 20 && b > r + 20 && g > 60
+}
+
+/// A switch is ON when its track is teal, OFF when it is grey.
+pub fn toggle_state(p: (u8, u8, u8)) -> Option<bool> {
+    if tealish(p) {
+        return Some(true);
+    }
+    let s = sum(p);
+    let max = p.0.max(p.1).max(p.2) as i32;
+    let min = p.0.min(p.1).min(p.2) as i32;
+    if (170..=330).contains(&s) && max - min < 30 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Recognize the current Android screen from a few stable pixel probes.
+pub fn classify(s: &Screen) -> ScreenKind {
+    if s.width != 1280 || s.height != 800 {
+        return ScreenKind::Unknown;
+    }
+    let p = |x: u32, y: u32| s.pixel(x, y);
+    let bg = p(100, 100);
+
+    // Home screen: teal wallpaper with a bright center.
+    let center = p(640, 400);
+    if center.1 > 100 && center.2 > 100 && center.0 < 120 && bg.1 > 25 {
+        return ScreenKind::Home;
+    }
+    // Welcome: bright Start button, dark center.
+    if bright(p(1130, 688)) && dark(center) {
+        return ScreenKind::Welcome;
+    }
+    // Language list: light text in the first row, dark title area.
+    if bright(p(800, 137)) && dark(p(300, 137)) && dark(bg) {
+        return ScreenKind::Language;
+    }
+    // Date & time: time zone card at y=390, dark top area.
+    if card(p(800, 390)) && dark(p(800, 137)) && dark(bg) {
+        return ScreenKind::DateTime;
+    }
+    // Restore apps & data: bright Skip text, no Next button.
+    if bright(p(810, 733)) && dark(p(955, 733)) && dark(p(800, 137)) {
+        return ScreenKind::Restore;
+    }
+    // Location services: card at top, dark rows below.
+    if card(p(800, 137)) && dark(p(800, 390)) && dark(p(720, 302)) {
+        return ScreenKind::Location;
+    }
+    // LineageOS features: bright title text at top left.
+    if bright(p(300, 137)) && !bright(p(800, 137)) && dark(bg) {
+        return ScreenKind::Lineage;
+    }
+    // Protect your phone: card at top and at "Not now", no Next button.
+    if card(p(800, 137)) && card(p(720, 302)) && dark(p(955, 733)) {
+        return ScreenKind::Protect;
+    }
+    // "Skip screen lock?" dialog: dimmed background and bright "Skip anyway".
+    if sum(bg) < 60 && bright(p(843, 448)) {
+        return ScreenKind::SkipLockDialog;
+    }
+    // Theme: both Dark and Light cards are bright.
+    if bright(p(710, 508)) && bright(p(1095, 508)) && dark(p(300, 137)) {
+        return ScreenKind::Theme;
+    }
+    // Navigation: Dark card bright, 3-button card dark.
+    if bright(p(710, 508)) && !bright(p(1095, 508)) && dark(p(300, 137)) {
+        return ScreenKind::Navigation;
+    }
+    // Finishing setup: bright swipe hint at the bottom.
+    if bright(p(640, 720)) && dark(center) {
+        return ScreenKind::Finishing;
+    }
+    // "Allow USB debugging?" dialog: bright checkbox/text over a dark panel.
+    if bright(p(500, 407)) && bright(p(390, 407)) && dark(p(640, 300)) {
+        return ScreenKind::AllowDialog;
+    }
+    // Settings screens: black background, bright icon in the left pane.
+    if near_black(bg) && bright(p(60, 400)) {
+        // Developer options has the teal "Use developer options" header and a back arrow.
+        if bright(p(510, 60)) && (tealish(p(800, 143)) || tealish(p(1220, 143))) {
+            return ScreenKind::DevOptions;
+        }
+        return ScreenKind::Settings;
+    }
+    ScreenKind::Unknown
+}
+
+/// Input and screen capture used by the pre-setup state machine (mockable in tests).
+pub trait UiDriver {
+    fn capture(&mut self) -> Result<Screen>;
+    fn click(&mut self, x: u32, y: u32) -> Result<()>;
+    fn drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()>;
+    fn scroll(&mut self, x: u32, y: u32, ticks: i32) -> Result<()>;
+    fn sleep_ms(&mut self, ms: u64);
+}
+
+/// QMP implementation of `UiDriver` for a running instance.
+pub struct QmpUi {
+    pub qmp: Qmp,
+    pub width: u32,
+    pub height: u32,
+    pub shot_path: PathBuf,
+}
+
+impl QmpUi {
+    pub fn new(qmp: Qmp, width: u32, height: u32, shot_path: PathBuf) -> Self {
+        Self {
+            qmp,
+            width,
+            height,
+            shot_path,
+        }
+    }
+}
+
+impl UiDriver for QmpUi {
+    fn capture(&mut self) -> Result<Screen> {
+        let mut last_err = None;
+        for _ in 0..3 {
+            let _ = std::fs::remove_file(&self.shot_path);
+            if let Err(e) = self.qmp.screendump_ppm(&self.shot_path) {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            match std::fs::read(&self.shot_path) {
+                Ok(bytes) => {
+                    let _ = std::fs::remove_file(&self.shot_path);
+                    return Screen::parse_ppm(&bytes);
+                }
+                Err(e) => {
+                    last_err = Some(
+                        PdError::new("vm_error", "Pocketdroid could not read the Android screen.")
+                            .with_details(e.to_string()),
+                    );
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&self.shot_path);
+        Err(last_err.unwrap_or_else(|| {
+            PdError::new("vm_error", "Pocketdroid could not read the Android screen.")
+        }))
+    }
+
+    fn click(&mut self, x: u32, y: u32) -> Result<()> {
+        self.qmp.click_abs(x, y, self.width, self.height)
+    }
+
+    fn drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()> {
+        self.qmp
+            .drag_abs(x1, y1, x2, y2, self.width, self.height, 12)
+    }
+
+    fn scroll(&mut self, x: u32, y: u32, ticks: i32) -> Result<()> {
+        self.qmp.scroll_abs(x, y, self.width, self.height, ticks)
+    }
+
+    fn sleep_ms(&mut self, ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+fn wait_for_kind(ui: &mut dyn UiDriver, want: ScreenKind, timeout: Duration) -> Result<ScreenKind> {
+    let start = Instant::now();
+    loop {
+        let s = ui.capture()?;
+        let k = classify(&s);
+        if k == want || start.elapsed() >= timeout {
+            return Ok(k);
+        }
+        ui.sleep_ms(800);
+    }
+}
+
+fn wait_for_welcome(
+    ui: &mut dyn UiDriver,
+    timeout: Duration,
+    progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<ScreenKind> {
+    let start = Instant::now();
+    let mut last_note = Instant::now();
+    loop {
+        let s = ui.capture()?;
+        let k = classify(&s);
+        if k == ScreenKind::Welcome || k == ScreenKind::Home {
+            return Ok(k);
+        }
+        if start.elapsed() >= timeout {
+            return Ok(k);
+        }
+        if last_note.elapsed() >= Duration::from_secs(30) {
+            progress(ProgressEvent::Step(
+                "Still waiting for Android to start (first boot can take a few minutes)…".into(),
+            ));
+            last_note = Instant::now();
+        }
+        ui.sleep_ms(2000);
+    }
+}
+
+/// Drive the LineageOS welcome wizard to the home screen. Returns false when a screen
+/// does not match the tested flow (the caller then asks the user to finish it manually).
+pub fn run_wizard(
+    ui: &mut dyn UiDriver,
+    progress: &mut dyn FnMut(ProgressEvent),
+    boot_timeout: Duration,
+) -> Result<bool> {
+    let first = wait_for_welcome(ui, boot_timeout, progress)?;
+    if first == ScreenKind::Home {
+        return Ok(false);
+    }
+    if first != ScreenKind::Welcome {
+        return Ok(false);
+    }
+    progress(ProgressEvent::Step("Finishing the Android welcome screen…".into()));
+
+    // Welcome -> Start
+    ui.click(1130, 688)?;
+    if wait_for_kind(ui, ScreenKind::Language, Duration::from_secs(30))? != ScreenKind::Language {
+        return Ok(false);
+    }
+    // Language -> English (United States) (first row)
+    ui.click(800, 137)?;
+    if wait_for_kind(ui, ScreenKind::DateTime, Duration::from_secs(30))? != ScreenKind::DateTime {
+        return Ok(false);
+    }
+    // Date & time -> Next (time zone is applied later with adb)
+    ui.click(955, 733)?;
+    if wait_for_kind(ui, ScreenKind::Restore, Duration::from_secs(30))? != ScreenKind::Restore {
+        return Ok(false);
+    }
+    // Restore apps & data -> Skip
+    ui.click(810, 733)?;
+    if wait_for_kind(ui, ScreenKind::Location, Duration::from_secs(30))? != ScreenKind::Location {
+        return Ok(false);
+    }
+    // Location services -> Next
+    ui.click(955, 733)?;
+    if wait_for_kind(ui, ScreenKind::Lineage, Duration::from_secs(30))? != ScreenKind::Lineage {
+        return Ok(false);
+    }
+    // LineageOS features -> turn off "Contribute diagnostic data"
+    let mut telemetry_off = false;
+    for _ in 0..4 {
+        let s = ui.capture()?;
+        if classify(&s) != ScreenKind::Lineage {
+            break;
+        }
+        if !tealish(s.pixel(1195, 172)) {
+            telemetry_off = true;
+            break;
+        }
+        ui.click(1195, 172)?;
+        ui.sleep_ms(700);
+    }
+    if !telemetry_off {
+        let s = ui.capture()?;
+        telemetry_off = classify(&s) == ScreenKind::Lineage && !tealish(s.pixel(1195, 172));
+    }
+    if !telemetry_off {
+        return Ok(false);
+    }
+    // Next can need a second tap after the toggle.
+    let mut advanced = false;
+    for _ in 0..4 {
+        ui.click(955, 733)?;
+        ui.sleep_ms(1200);
+        let s = ui.capture()?;
+        match classify(&s) {
+            ScreenKind::Protect => {
+                advanced = true;
+                break;
+            }
+            ScreenKind::Lineage => continue,
+            _ => break,
+        }
+    }
+    if !advanced {
+        return Ok(false);
+    }
+    // Protect your phone -> Not now -> Skip anyway
+    ui.click(720, 302)?;
+    if wait_for_kind(ui, ScreenKind::SkipLockDialog, Duration::from_secs(10))?
+        != ScreenKind::SkipLockDialog
+    {
+        return Ok(false);
+    }
+    ui.click(843, 448)?;
+    if wait_for_kind(ui, ScreenKind::Theme, Duration::from_secs(30))? != ScreenKind::Theme {
+        return Ok(false);
+    }
+    // Theme -> Next (keep the dark default for now; the chosen theme is applied with adb)
+    ui.click(955, 733)?;
+    if wait_for_kind(ui, ScreenKind::Navigation, Duration::from_secs(30))? != ScreenKind::Navigation
+    {
+        return Ok(false);
+    }
+    // Navigation -> Finish
+    ui.click(955, 733)?;
+    if wait_for_kind(ui, ScreenKind::Finishing, Duration::from_secs(30))? != ScreenKind::Finishing {
+        return Ok(false);
+    }
+    // Finishing setup -> swipe up to the home screen
+    for _ in 0..3 {
+        ui.drag(640, 700, 640, 200)?;
+        ui.sleep_ms(1500);
+        let s = ui.capture()?;
+        match classify(&s) {
+            ScreenKind::Home => return Ok(true),
+            ScreenKind::Finishing => continue,
+            _ => break,
+        }
+    }
+    Ok(false)
+}
+
+fn is_master_dialog(s: &Screen) -> bool {
+    bright(s.pixel(1096, 460)) && dark(s.pixel(640, 300)) && !bright(s.pixel(60, 400))
+}
+
+/// Open Settings, enable Developer options and USB debugging. Returns false on a mismatch.
+pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEvent)) -> Result<bool> {
+    progress(ProgressEvent::Step("Turning on USB debugging in Android…".into()));
+    // Home -> app drawer -> Settings
+    let mut opened = false;
+    for _ in 0..3 {
+        ui.drag(640, 740, 640, 200)?;
+        ui.sleep_ms(1500);
+        ui.click(845, 343)?;
+        ui.sleep_ms(2500);
+        let s = ui.capture()?;
+        if matches!(classify(&s), ScreenKind::Settings | ScreenKind::DevOptions) {
+            opened = true;
+            break;
+        }
+    }
+    if !opened {
+        return Ok(false);
+    }
+    // Left pane to the bottom -> About phone
+    ui.drag(180, 700, 180, 150)?;
+    ui.sleep_ms(500);
+    ui.drag(180, 700, 180, 150)?;
+    ui.sleep_ms(600);
+    ui.click(200, 225)?;
+    ui.sleep_ms(2000);
+    // Tap Build number 8 times to unlock Developer options
+    for _ in 0..8 {
+        ui.click(860, 725)?;
+        ui.sleep_ms(400);
+    }
+    ui.sleep_ms(1000);
+    // System -> scroll right pane -> Developer options
+    ui.click(150, 143)?;
+    ui.sleep_ms(1500);
+    ui.drag(860, 700, 860, 150)?;
+    ui.sleep_ms(500);
+    ui.drag(860, 700, 860, 150)?;
+    ui.sleep_ms(600);
+    ui.click(870, 526)?;
+    ui.sleep_ms(2000);
+    let mut dev = false;
+    for _ in 0..3 {
+        let s = ui.capture()?;
+        if classify(&s) == ScreenKind::DevOptions {
+            dev = true;
+            break;
+        }
+        ui.drag(860, 700, 860, 150)?;
+        ui.sleep_ms(500);
+        ui.click(870, 526)?;
+        ui.sleep_ms(2000);
+    }
+    if !dev {
+        return Ok(false);
+    }
+    // Make sure "Use developer options" is ON (it asks "Allow development settings?").
+    let s = ui.capture()?;
+    if !tealish(s.pixel(1220, 143)) {
+        ui.click(1220, 143)?;
+        ui.sleep_ms(1500);
+        let s = ui.capture()?;
+        if is_master_dialog(&s) {
+            ui.click(1096, 460)?;
+            ui.sleep_ms(2000);
+        }
+    }
+    // Scroll down to the Debugging section (USB debugging lands at y=725).
+    ui.scroll(860, 400, 10)?;
+    ui.sleep_ms(1500);
+    let mut enabled = false;
+    for _ in 0..10 {
+        let s = ui.capture()?;
+        match toggle_state(s.pixel(1220, 725)) {
+            Some(true) => {
+                enabled = true;
+                break;
+            }
+            Some(false) => {
+                ui.click(1220, 725)?;
+                ui.sleep_ms(1200);
+                let s2 = ui.capture()?;
+                if toggle_state(s2.pixel(1220, 725)) == Some(true) {
+                    enabled = true;
+                    break;
+                }
+                if bright(s2.pixel(1096, 466)) {
+                    ui.click(1096, 466)?;
+                    ui.sleep_ms(1500);
+                }
+                let s3 = ui.capture()?;
+                if toggle_state(s3.pixel(1220, 725)) == Some(true) {
+                    enabled = true;
+                    break;
+                }
+            }
+            None => {
+                ui.scroll(860, 400, 2)?;
+                ui.sleep_ms(1000);
+            }
+        }
+    }
+    Ok(enabled)
+}
+
+fn adb_shell(adb: &Path, serial: &str, args: &[&str]) -> Result<(bool, String, String)> {
+    let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    adb_output_timeout(adb, serial, &v, Duration::from_secs(10))
+}
+
+/// Wait until adb works, tapping "Always allow from this computer" + Allow when Android asks.
+pub fn allow_adb(
+    ui: &mut dyn UiDriver,
+    adb: &Path,
+    serial: &str,
+    progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<bool> {
+    adb_connect(adb, serial);
+    let mut asked = false;
+    for _ in 0..45 {
+        let (ok, out, err) = adb_shell(adb, serial, &["shell", "echo", "ok"])?;
+        if ok && out.trim() == "ok" {
+            return Ok(true);
+        }
+        let e = err.to_ascii_lowercase();
+        if e.contains("unauthorized") || e.contains("closed") || e.contains("offline") || e.contains("not found") {
+            if let Ok(s) = ui.capture() {
+                if classify(&s) == ScreenKind::AllowDialog {
+                    if !asked {
+                        progress(ProgressEvent::Step("Allowing this PC in Android…".into()));
+                        asked = true;
+                    }
+                    ui.click(397, 407)?;
+                    ui.sleep_ms(400);
+                    ui.click(871, 470)?;
+                    ui.sleep_ms(1500);
+                    continue;
+                }
+            }
+        }
+        ui.sleep_ms(1000);
+    }
+    Ok(false)
+}
+
+/// Apply the chosen language, time zone and theme with adb, then check that they stuck.
+pub fn apply_settings(adb: &Path, serial: &str, cfg: &InstanceConfig) -> Result<bool> {
+    // Language
+    let lang = cfg.language.trim();
+    if !lang.is_empty() {
+        let _ = adb_shell(adb, serial, &["shell", "cmd", "locale", "set-device-locale", lang])?;
+        let (ok, out, _) = adb_shell(adb, serial, &["shell", "cmd", "locale", "get-device-locale"])?;
+        if !ok || !out.trim().eq_ignore_ascii_case(lang) {
+            let _ = adb_shell(adb, serial, &["shell", "cmd", "locale", "set-device-locale", lang])?;
+            let (ok2, out2, _) =
+                adb_shell(adb, serial, &["shell", "cmd", "locale", "get-device-locale"])?;
+            if !ok2 || !out2.trim().eq_ignore_ascii_case(lang) {
+                return Ok(false);
+            }
+        }
+    }
+    // Time zone
+    let tz = cfg.timezone.trim();
+    if !tz.is_empty() {
+        let _ = adb_shell(adb, serial, &["shell", "cmd", "alarm", "set-timezone", tz])?;
+        let (ok, out, _) = adb_shell(adb, serial, &["shell", "getprop", "persist.sys.timezone"])?;
+        if !ok || out.trim() != tz {
+            return Ok(false);
+        }
+    }
+    // Theme
+    let night = match cfg.theme.as_str() {
+        "light" => "no",
+        _ => "yes",
+    };
+    let _ = adb_shell(adb, serial, &["shell", "cmd", "uimode", "night", night])?;
+    let (ok, out, _) = adb_shell(adb, serial, &["shell", "cmd", "uimode", "night"])?;
+    let want = format!("night mode: {night}");
+    if !ok || !out.to_ascii_lowercase().contains(&want) {
+        return Ok(false);
+    }
+    // Welcome screen finished?
+    let (ok1, out1, _) = adb_shell(
+        adb,
+        serial,
+        &["shell", "settings", "get", "secure", "user_setup_complete"],
+    )?;
+    let (ok2, out2, _) = adb_shell(
+        adb,
+        serial,
+        &["shell", "settings", "get", "global", "device_provisioned"],
+    )?;
+    if !ok1 || out1.trim() != "1" || !ok2 || out2.trim() != "1" {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(s: &mut Screen, x: u32, y: u32, c: (u8, u8, u8)) {
+        let i = ((y * s.width + x) * 3) as usize;
+        s.rgb[i] = c.0;
+        s.rgb[i + 1] = c.1;
+        s.rgb[i + 2] = c.2;
+    }
+
+    fn fill(bg: (u8, u8, u8)) -> Screen {
+        let mut rgb = Vec::with_capacity(1280 * 800 * 3);
+        for _ in 0..1280 * 800 {
+            rgb.extend_from_slice(&[bg.0, bg.1, bg.2]);
+        }
+        Screen {
+            width: 1280,
+            height: 800,
+            rgb,
+        }
+    }
+
+    fn test_screen(kind: ScreenKind) -> Screen {
+        let mut s = fill((0x13, 0x1b, 0x1c));
+        match kind {
+            ScreenKind::Welcome => {
+                set(&mut s, 1130, 688, (0x9c, 0xcf, 0xd7));
+            }
+            ScreenKind::Language => {
+                set(&mut s, 800, 137, (0xdd, 0xe7, 0xe9));
+                set(&mut s, 800, 150, (0x24, 0x2e, 0x2f));
+            }
+            ScreenKind::DateTime => {
+                set(&mut s, 800, 390, (0x24, 0x2e, 0x2f));
+                set(&mut s, 800, 137, (0x11, 0x18, 0x19));
+                set(&mut s, 955, 733, (0x0d, 0x47, 0x4e));
+            }
+            ScreenKind::Restore => {
+                set(&mut s, 810, 733, (0x9c, 0xcf, 0xd7));
+                set(&mut s, 955, 733, (0x11, 0x18, 0x19));
+            }
+            ScreenKind::Location => {
+                set(&mut s, 800, 137, (0x24, 0x2e, 0x2f));
+                set(&mut s, 955, 733, (0x0d, 0x47, 0x4e));
+            }
+            ScreenKind::Lineage => {
+                set(&mut s, 300, 137, (0xdd, 0xe7, 0xe9));
+                set(&mut s, 800, 137, (0x4d, 0x57, 0x59));
+                set(&mut s, 800, 170, (0x24, 0x2e, 0x2f));
+                set(&mut s, 1195, 172, (0x58, 0x8f, 0x97));
+            }
+            ScreenKind::Protect => {
+                set(&mut s, 800, 137, (0x24, 0x2e, 0x2f));
+                set(&mut s, 720, 302, (0x24, 0x2e, 0x2f));
+                set(&mut s, 955, 733, (0x11, 0x18, 0x19));
+            }
+            ScreenKind::SkipLockDialog => {
+                s = fill((0x0d, 0x12, 0x13));
+                set(&mut s, 843, 448, (0x6f, 0x94, 0x99));
+            }
+            ScreenKind::Theme => {
+                set(&mut s, 710, 508, (0xb1, 0xcb, 0xd0));
+                set(&mut s, 1095, 508, (0x9f, 0xb9, 0xbd));
+            }
+            ScreenKind::Navigation => {
+                set(&mut s, 710, 508, (0xb1, 0xcb, 0xd0));
+                set(&mut s, 1095, 508, (0x27, 0x3f, 0x43));
+            }
+            ScreenKind::Finishing => {
+                set(&mut s, 640, 720, (0xca, 0xd4, 0xd6));
+            }
+            ScreenKind::Home => {
+                s = fill((0x1a, 0x2d, 0x31));
+                set(&mut s, 640, 400, (0x41, 0x96, 0x9c));
+            }
+            ScreenKind::Settings => {
+                s = fill((0, 0, 0));
+                set(&mut s, 60, 400, (0x60, 0xd5, 0xf3));
+            }
+            ScreenKind::DevOptions => {
+                s = fill((0, 0, 0));
+                set(&mut s, 60, 400, (0x60, 0xd5, 0xf3));
+                set(&mut s, 510, 60, (0xa2, 0xad, 0xaf));
+                set(&mut s, 800, 143, (0x26, 0x5a, 0x61));
+                set(&mut s, 1220, 143, (0x0d, 0x47, 0x4e));
+            }
+            ScreenKind::AllowDialog => {
+                s = fill((0, 0, 0));
+                set(&mut s, 60, 400, (0x26, 0x55, 0x61));
+                set(&mut s, 500, 407, (0xe4, 0xe5, 0xe5));
+                set(&mut s, 390, 407, (0xa2, 0xad, 0xaf));
+                set(&mut s, 640, 300, (0x13, 0x1b, 0x1c));
+            }
+            ScreenKind::Unknown => {}
+        }
+        s
+    }
+
+    #[test]
+    fn parses_ppm_images() {
+        let ppm = b"P6\n# comment\n2 2\n255\n\xff\x00\x00\x00\xff\x00\x00\x00\xff\x01\x02\x03";
+        let s = Screen::parse_ppm(ppm).unwrap();
+        assert_eq!((s.width, s.height), (2, 2));
+        assert_eq!(s.pixel(0, 0), (255, 0, 0));
+        assert_eq!(s.pixel(1, 0), (0, 255, 0));
+        assert_eq!(s.pixel(0, 1), (0, 0, 255));
+        assert_eq!(s.pixel(1, 1), (1, 2, 3));
+        assert!(Screen::parse_ppm(b"P3\n2 2\n255\n").is_err());
+        assert!(Screen::parse_ppm(b"P6\n2 2\n255\n\x00").is_err());
+    }
+
+    #[test]
+    fn classifies_all_known_screens() {
+        for kind in [
+            ScreenKind::Welcome,
+            ScreenKind::Language,
+            ScreenKind::DateTime,
+            ScreenKind::Restore,
+            ScreenKind::Location,
+            ScreenKind::Lineage,
+            ScreenKind::Protect,
+            ScreenKind::SkipLockDialog,
+            ScreenKind::Theme,
+            ScreenKind::Navigation,
+            ScreenKind::Finishing,
+            ScreenKind::Home,
+            ScreenKind::Settings,
+            ScreenKind::DevOptions,
+            ScreenKind::AllowDialog,
+            ScreenKind::Unknown,
+        ] {
+            assert_eq!(classify(&test_screen(kind)), kind, "screen {kind:?}");
+        }
+    }
+
+    #[test]
+    fn switch_states_are_recognized() {
+        assert_eq!(toggle_state((0x30, 0x69, 0x70)), Some(true));
+        assert_eq!(toggle_state((0x0d, 0x47, 0x4e)), Some(true));
+        assert_eq!(toggle_state((0x3f, 0x49, 0x4b)), Some(false));
+        assert_eq!(toggle_state((0x24, 0x2e, 0x2f)), None);
+    }
+
+    struct MockUi {
+        kind: ScreenKind,
+        app_drawer: bool,
+        left_scrolled: bool,
+        about_open: bool,
+        build_taps: u32,
+        system_open: bool,
+        right_scrolled: bool,
+        master_on: bool,
+        scrolled: bool,
+        usb_on: bool,
+        telemetry_on: bool,
+    }
+
+    impl MockUi {
+        fn new(kind: ScreenKind) -> Self {
+            Self {
+                kind,
+                app_drawer: false,
+                left_scrolled: false,
+                about_open: false,
+                build_taps: 0,
+                system_open: false,
+                right_scrolled: false,
+                master_on: false,
+                scrolled: false,
+                usb_on: false,
+                telemetry_on: true,
+            }
+        }
+    }
+
+    impl UiDriver for MockUi {
+        fn capture(&mut self) -> Result<Screen> {
+            let mut s = test_screen(self.kind);
+            match self.kind {
+                ScreenKind::Lineage => {
+                    if !self.telemetry_on {
+                        set(&mut s, 1195, 172, (0x3f, 0x49, 0x4b));
+                    }
+                }
+                ScreenKind::DevOptions => {
+                    if !self.master_on {
+                        set(&mut s, 1220, 143, (0x3f, 0x49, 0x4b));
+                    }
+                    if self.scrolled {
+                        let c = if self.usb_on {
+                            (0x30, 0x69, 0x70)
+                        } else {
+                            (0x3f, 0x49, 0x4b)
+                        };
+                        set(&mut s, 1220, 725, c);
+                    } else {
+                        set(&mut s, 1220, 725, (0x24, 0x2e, 0x2f));
+                    }
+                }
+                _ => {}
+            }
+            Ok(s)
+        }
+
+        fn click(&mut self, x: u32, y: u32) -> Result<()> {
+            match self.kind {
+                ScreenKind::Welcome if (x, y) == (1130, 688) => self.kind = ScreenKind::Language,
+                ScreenKind::Language if (x, y) == (800, 137) => self.kind = ScreenKind::DateTime,
+                ScreenKind::DateTime if (x, y) == (955, 733) => self.kind = ScreenKind::Restore,
+                ScreenKind::Restore if (x, y) == (810, 733) => self.kind = ScreenKind::Location,
+                ScreenKind::Location if (x, y) == (955, 733) => self.kind = ScreenKind::Lineage,
+                ScreenKind::Lineage if (x, y) == (1195, 172) => {
+                    self.telemetry_on = !self.telemetry_on
+                }
+                ScreenKind::Lineage if (x, y) == (955, 733) && !self.telemetry_on => {
+                    self.kind = ScreenKind::Protect
+                }
+                ScreenKind::Protect if (x, y) == (720, 302) => {
+                    self.kind = ScreenKind::SkipLockDialog
+                }
+                ScreenKind::SkipLockDialog if (x, y) == (843, 448) => self.kind = ScreenKind::Theme,
+                ScreenKind::Theme if (x, y) == (955, 733) => self.kind = ScreenKind::Navigation,
+                ScreenKind::Navigation if (x, y) == (955, 733) => self.kind = ScreenKind::Finishing,
+                ScreenKind::Home if self.app_drawer && (x, y) == (845, 343) => {
+                    self.kind = ScreenKind::Settings;
+                    self.app_drawer = false;
+                }
+                ScreenKind::Settings => {
+                    if self.left_scrolled && !self.about_open && (x, y) == (200, 225) {
+                        self.about_open = true;
+                    } else if self.about_open && (x, y) == (860, 725) {
+                        self.build_taps += 1;
+                    } else if self.about_open && (x, y) == (150, 143) {
+                        self.system_open = true;
+                    } else if self.system_open && self.right_scrolled && (x, y) == (870, 526) {
+                        self.kind = ScreenKind::DevOptions;
+                    }
+                }
+                ScreenKind::DevOptions => {
+                    if (x, y) == (1220, 143) {
+                        self.master_on = true;
+                    } else if (x, y) == (1096, 460) {
+                        // "Allow development settings?" OK
+                    } else if self.scrolled && (x, y) == (1220, 725) {
+                        self.usb_on = true;
+                    } else if (x, y) == (1096, 466) {
+                        // "Turn on USB debugging?" OK
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn drag(&mut self, x1: u32, y1: u32, _x2: u32, _y2: u32) -> Result<()> {
+            match self.kind {
+                ScreenKind::Finishing => self.kind = ScreenKind::Home,
+                ScreenKind::Home => self.app_drawer = true,
+                ScreenKind::Settings => {
+                    if x1 == 180 {
+                        self.left_scrolled = true;
+                    } else if x1 == 860 {
+                        self.right_scrolled = true;
+                    }
+                }
+                _ => {}
+            }
+            let _ = (y1, self.build_taps);
+            Ok(())
+        }
+
+        fn scroll(&mut self, _x: u32, _y: u32, ticks: i32) -> Result<()> {
+            if self.kind == ScreenKind::DevOptions && ticks > 0 {
+                self.scrolled = true;
+            }
+            Ok(())
+        }
+
+        fn sleep_ms(&mut self, _ms: u64) {}
+    }
+
+    #[test]
+    fn wizard_and_settings_state_machine() {
+        let mut ui = MockUi::new(ScreenKind::Welcome);
+        let mut progress = |_ev: ProgressEvent| {};
+        assert!(run_wizard(&mut ui, &mut progress, Duration::from_millis(100)).unwrap());
+        assert_eq!(ui.kind, ScreenKind::Home);
+        assert!(!ui.telemetry_on);
+        assert!(run_settings(&mut ui, &mut progress).unwrap());
+        assert_eq!(ui.kind, ScreenKind::DevOptions);
+        assert!(ui.master_on);
+        assert!(ui.usb_on);
+        assert!(ui.build_taps >= 7);
+    }
+
+    #[test]
+    fn wizard_gives_up_on_unknown_screen() {
+        let mut ui = MockUi::new(ScreenKind::Unknown);
+        let mut progress = |_ev: ProgressEvent| {};
+        assert!(!run_wizard(&mut ui, &mut progress, Duration::from_millis(50)).unwrap());
+    }
+}

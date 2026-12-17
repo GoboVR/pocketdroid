@@ -3,6 +3,7 @@
 
 pub mod backend;
 pub mod catalog;
+pub mod presetup;
 pub mod qemu;
 pub mod qmp;
 pub mod runtime;
