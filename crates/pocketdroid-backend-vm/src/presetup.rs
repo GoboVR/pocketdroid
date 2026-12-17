@@ -302,11 +302,22 @@ impl UiDriver for QmpUi {
     }
 }
 
+fn debug_log(msg: &str) {
+    if std::env::var_os("POCKETDROID_SETUP_DEBUG").is_some() {
+        eprintln!("[setup] {msg}");
+    }
+}
+
 fn wait_for_kind(ui: &mut dyn UiDriver, want: ScreenKind, timeout: Duration) -> Result<ScreenKind> {
     let start = Instant::now();
+    let mut last = ScreenKind::Unknown;
     loop {
         let s = ui.capture()?;
         let k = classify(&s);
+        if k != last {
+            debug_log(&format!("waiting for {want:?}: screen is {k:?}"));
+            last = k;
+        }
         if k == want || start.elapsed() >= timeout {
             return Ok(k);
         }
@@ -321,9 +332,14 @@ fn wait_for_welcome(
 ) -> Result<ScreenKind> {
     let start = Instant::now();
     let mut last_note = Instant::now();
+    let mut last = ScreenKind::Unknown;
     loop {
         let s = ui.capture()?;
         let k = classify(&s);
+        if k != last {
+            debug_log(&format!("boot screen: {k:?}"));
+            last = k;
+        }
         if k == ScreenKind::Welcome || k == ScreenKind::Home {
             return Ok(k);
         }
@@ -348,6 +364,7 @@ pub fn run_wizard(
     boot_timeout: Duration,
 ) -> Result<bool> {
     let first = wait_for_welcome(ui, boot_timeout, progress)?;
+    debug_log(&format!("first screen: {first:?}"));
     if first == ScreenKind::Home {
         return Ok(false);
     }
@@ -357,26 +374,31 @@ pub fn run_wizard(
     progress(ProgressEvent::Step("Finishing the Android welcome screen…".into()));
 
     // Welcome -> Start
+    debug_log("click Start");
     ui.click(1130, 688)?;
     if wait_for_kind(ui, ScreenKind::Language, Duration::from_secs(30))? != ScreenKind::Language {
         return Ok(false);
     }
     // Language -> English (United States) (first row)
+    debug_log("click English (US)");
     ui.click(800, 137)?;
     if wait_for_kind(ui, ScreenKind::DateTime, Duration::from_secs(30))? != ScreenKind::DateTime {
         return Ok(false);
     }
     // Date & time -> Next (time zone is applied later with adb)
+    debug_log("click Next on Date & time");
     ui.click(955, 733)?;
     if wait_for_kind(ui, ScreenKind::Restore, Duration::from_secs(30))? != ScreenKind::Restore {
         return Ok(false);
     }
     // Restore apps & data -> Skip
+    debug_log("click Skip on Restore");
     ui.click(810, 733)?;
     if wait_for_kind(ui, ScreenKind::Location, Duration::from_secs(30))? != ScreenKind::Location {
         return Ok(false);
     }
     // Location services -> Next
+    debug_log("click Next on Location");
     ui.click(955, 733)?;
     if wait_for_kind(ui, ScreenKind::Lineage, Duration::from_secs(30))? != ScreenKind::Lineage {
         return Ok(false);
@@ -421,29 +443,34 @@ pub fn run_wizard(
         return Ok(false);
     }
     // Protect your phone -> Not now -> Skip anyway
+    debug_log("click Not now on Protect");
     ui.click(720, 302)?;
     if wait_for_kind(ui, ScreenKind::SkipLockDialog, Duration::from_secs(10))?
         != ScreenKind::SkipLockDialog
     {
         return Ok(false);
     }
+    debug_log("click Skip anyway");
     ui.click(843, 448)?;
     if wait_for_kind(ui, ScreenKind::Theme, Duration::from_secs(30))? != ScreenKind::Theme {
         return Ok(false);
     }
     // Theme -> Next (keep the dark default for now; the chosen theme is applied with adb)
+    debug_log("click Next on Theme");
     ui.click(955, 733)?;
     if wait_for_kind(ui, ScreenKind::Navigation, Duration::from_secs(30))? != ScreenKind::Navigation
     {
         return Ok(false);
     }
     // Navigation -> Finish
+    debug_log("click Finish on Navigation");
     ui.click(955, 733)?;
     if wait_for_kind(ui, ScreenKind::Finishing, Duration::from_secs(30))? != ScreenKind::Finishing {
         return Ok(false);
     }
     // Finishing setup -> swipe up to the home screen
     for _ in 0..3 {
+        debug_log("swipe up on Finishing");
         ui.drag(640, 700, 640, 200)?;
         ui.sleep_ms(1500);
         let s = ui.capture()?;
@@ -466,6 +493,7 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     // Home -> app drawer -> Settings
     let mut opened = false;
     for _ in 0..3 {
+        debug_log("open app drawer and Settings");
         ui.drag(640, 740, 640, 200)?;
         ui.sleep_ms(1500);
         ui.click(845, 343)?;
@@ -480,6 +508,7 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
         return Ok(false);
     }
     // Left pane to the bottom -> About phone
+    debug_log("scroll left pane and open About phone");
     ui.drag(180, 700, 180, 150)?;
     ui.sleep_ms(500);
     ui.drag(180, 700, 180, 150)?;
@@ -487,12 +516,14 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     ui.click(200, 225)?;
     ui.sleep_ms(2000);
     // Tap Build number 8 times to unlock Developer options
+    debug_log("tap Build number 8 times");
     for _ in 0..8 {
         ui.click(860, 725)?;
         ui.sleep_ms(400);
     }
     ui.sleep_ms(1000);
     // System -> scroll right pane -> Developer options
+    debug_log("open System and Developer options");
     ui.click(150, 143)?;
     ui.sleep_ms(1500);
     ui.drag(860, 700, 860, 150)?;
@@ -504,7 +535,9 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     let mut dev = false;
     for _ in 0..3 {
         let s = ui.capture()?;
-        if classify(&s) == ScreenKind::DevOptions {
+        let k = classify(&s);
+        debug_log(&format!("after Developer options click: {k:?}"));
+        if k == ScreenKind::DevOptions {
             dev = true;
             break;
         }
@@ -518,6 +551,7 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     }
     // Make sure "Use developer options" is ON (it asks "Allow development settings?").
     let s = ui.capture()?;
+    debug_log(&format!("master toggle teal: {}", tealish(s.pixel(1220, 143))));
     if !tealish(s.pixel(1220, 143)) {
         ui.click(1220, 143)?;
         ui.sleep_ms(1500);
@@ -528,6 +562,7 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
         }
     }
     // Scroll down to the Debugging section (USB debugging lands at y=725).
+    debug_log("scroll to USB debugging");
     ui.scroll(860, 400, 10)?;
     ui.sleep_ms(1500);
     let mut enabled = false;
@@ -539,6 +574,7 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
                 break;
             }
             Some(false) => {
+                debug_log("click USB debugging toggle");
                 ui.click(1220, 725)?;
                 ui.sleep_ms(1200);
                 let s2 = ui.capture()?;
@@ -582,8 +618,10 @@ pub fn allow_adb(
     for _ in 0..45 {
         let (ok, out, err) = adb_shell(adb, serial, &["shell", "echo", "ok"])?;
         if ok && out.trim() == "ok" {
+            debug_log("adb shell works");
             return Ok(true);
         }
+        debug_log(&format!("adb shell not ready: {}", err.trim()));
         let e = err.to_ascii_lowercase();
         if e.contains("unauthorized") || e.contains("closed") || e.contains("offline") || e.contains("not found") {
             if let Ok(s) = ui.capture() {
