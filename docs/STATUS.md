@@ -65,33 +65,67 @@ Tested the release binary with a fresh data folder and the whole cycle. All of t
 - macOS: CI runner queued/cancelled; no local test.
 - No GUI, no Windows/ROG test, no installers, no GApps/microG/Magisk add-ons yet.
 
-## Phase 2 — Windows/ROG (in progress, 2026-12-17)
+## Phase 2 — Windows / ROG backend (done, 2026-12-17)
 Machine: ASUS ROG Ally (AMD Ryzen Z1, 11.7 GB RAM, 6 cores), Windows 11 IoT Enterprise LTSC 26100, admin user
-`Gobo`, 658 GB free. Reached over SSH (`rog`).
+`Gobo`. Reached over SSH (`rog`). QEMU 11.1.0 from `winget install SoftwareFreedomConservancy.QEMU`.
 
-Done so far:
-- QEMU 11.1.0 installed on the ROG with `winget install SoftwareFreedomConservancy.QEMU`. Repo built on the ROG:
-  `cargo build --release` and 16 unit tests pass on Windows.
-- Windows fixes: QEMU, `qemu-img` and OVMF are found in `C:\Program Files\qemu` (and macOS app bundle paths) even
-  when a new shell has no PATH entry; WHPX is checked by probing QEMU (a build can list WHPX while Windows has
-  it off); if WHPX is not usable the backend falls back to TCG and `doctor` shows a WARN with the exact steps to
-  turn on Windows Hypervisor Platform; disk free space is read with the Windows API; an early QEMU exit is caught
-  and turned into a plain error (QEMU output goes to `logs/<id>-qemu.log`); `status` shows the accelerator and
-  says `Speed: slow` when hardware acceleration is off; QEMU no longer inherits the caller's stdout pipe on
-  Windows, so `pocketdroid start ... | ...` returns at once instead of waiting until the VM stops (found on the
-  ROG: a piped `start` hung because QEMU kept the PowerShell pipe open).
-- Passed on the ROG (TCG only for now): `doctor` (QEMU, OVMF, disk 658 GB, data folder OK; WHPX WARN), `create`
-  (download 1.2 GB, SHA-256 check, unpack, `qemu-img` overlays, UEFI vars), `start --headless` and window mode
-  (SDL starts, QEMU process stays alive), `status`, `pause`, `resume`, `stop`, `list`.
-- Not done yet: full Android boot on the ROG, `adb` download/install on Windows, GPU (`--gpu hardware`) test,
-  creation-time setup (D-026).
+Windows work in this phase:
+- QEMU, `qemu-img` and OVMF are found in `C:\Program Files\qemu` (and macOS app bundle paths) even when a new
+  shell has no PATH entry.
+- WHPX is checked by probing QEMU (a build can list WHPX while Windows has it off). If WHPX is not usable the
+  backend falls back to TCG, `doctor` shows WARN with the exact steps, and `status` says `Speed: slow`. With
+  WHPX on, `status` says `Speed: fast (WHPX)`.
+- Disk free space is read with the Windows API; an early QEMU exit is caught and turned into a plain error
+  (QEMU output goes to `logs/<id>-qemu.log`).
+- Standard handles are cleared around process spawns (`spawn_isolated`), so neither QEMU nor the adb server
+  inherits the caller's stdout pipe. Without this, `pocketdroid start ... | ...` waited until the VM stopped and
+  `pocketdroid status | Out-String` hung when the adb server was started by that command (both found on the ROG
+  and fixed).
+- Windows Firewall shows a prompt for `adb.exe` the first time adb starts in a desktop session. This comes from
+  Windows; Pocketdroid only uses adb on 127.0.0.1. Noted in the README.
 
-Blocked on the ROG: **Windows Hypervisor Platform is turned off** (`HypervisorPlatform: Disabled`; QEMU answers
-`WHPX: No accelerator found`). Turning it on needs administrator rights and a Windows restart, so it is waiting
-for the user's OK. Without WHPX the ROG can only run Android in slow TCG mode, so the full Windows boot and
-end-to-end test wait for that restart.
+With the user's OK, Windows Hypervisor Platform was enabled on the ROG (`dism /online /enable-feature
+/featurename:HypervisorPlatform /all /norestart`) and the ROG was restarted. `doctor` then passed every check
+(QEMU, OVMF, WHPX ready, disk, data folder, adb).
+
+### End-to-end test on the ROG (WHPX, window and headless)
+All of these passed with the release build (16 unit tests pass on Windows too):
+- `create` (LineageOS 24.0, x86_64, 4 cores, 3 GB): image already in cache, `qemu-img` overlays and UEFI vars.
+- `start --headless`: `runtime.json` records `accel: whpx`; Android boots to the welcome screen in about 2
+  minutes. `status` shows `Speed: fast (WHPX)`, then `Android: 17`, `Booted: yes`.
+- First run driven with QMP screenshots/taps (same flow as Phase 1): welcome screen, telemetry toggle OFF,
+  no screen lock, theme, navigation, swipe up; then Settings > About phone > Build number x7 > Developer options
+  > USB debugging, and Allow with "Always allow from this computer".
+- adb tools download from Google worked on Windows (platform-tools r37.0.4, checksum checked). `adb devices`,
+  `shell` (Android 17, `ro.lineage.version=24.0-20261129-jqssun-virtio_x86_64`, `ro.build.type=user`,
+  uid 2000), `install F-Droid.apk`, `push`, `pull` (file content matched), `screenshot` (PNG saved), `logcat`
+  all work. Piped forms (`pocketdroid status | Out-String`, piped `shell`) return in seconds.
+- `pause`: status shows `paused`; `shell` while paused gives the plain "paused, run resume" error; `resume` works
+  and shell works again.
+- `stop`: clean stop, no QEMU left behind.
+- Window mode (started in the ROG's desktop session): a QEMU window titled `QEMU (pocketdroid-<id>)` opens and
+  shows the Android lock screen (desktop screenshot seen); `status` shows `Mode: window`.
+- `--gpu hardware` (`virtio-gpu-gl-pci`, `-display sdl,gl=on`): QEMU starts but **crashes** a few seconds later
+  with an access violation in the AMD OpenGL driver `atio6axx.dll` (Windows Application Error event 1000,
+  0xc0000005). The default `auto` mode stays on software 2D graphics (D-028).
+- Test instances and the `pd-e2e` data folder were deleted; the temporary scheduled tasks used to run window
+  tests in the desktop session were removed.
+
+### Known limits after Phase 2
+- GPU hardware mode is experimental and crashes on this ROG's AMD OpenGL driver (D-028). Default `auto` uses
+  software rendering inside Android.
+- Window mode on Windows was verified in the desktop session; the SDL window opens at 1280x800 scaled by
+  Windows DPI (it filled the 1536x864 screen).
+- Headless PCs still need a way to finish the Android welcome screen and the USB debugging Allow prompt; the
+  planned pre-setup (D-026) will remove that manual step.
+- No ARM translator (D-025).
+- macOS: CI runner queued/cancelled; no local test.
+- No GUI, no installers, no GApps/microG/Magisk add-ons yet.
 
 ## Next after Phase 2
-- Finish the ROG test with WHPX: full boot, first-run setup, adb, install, screenshot, GPU hardware mode.
-- Add the creation-time setup plan (D-026): Pocketdroid asks language, theme, time zone at create, then
-  pre-sets-up Android (finish welcome screen, USB debugging, allow key) so the user does not have to.
+- Add the creation-time setup (D-026): Pocketdroid asks language, theme, time zone at create, then pre-sets-up
+  Android after the first boot (finish welcome screen, USB debugging, allow key, shut down) so the user does not
+  have to.
+- Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
+  GPUs; D-028).
+- Start the Flutter GUI (Phase 3+ per the plan).

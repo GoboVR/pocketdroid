@@ -18,7 +18,8 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend) is done.** The GUI, Windows, macOS, installers,
+> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend) and Phase 2 (Windows QEMU/WHPX backend, window
+> mode) are done.** Tested on Linux (KVM) and on a Windows 11 handheld (WHPX). The GUI, macOS, installers,
 > add-ons and the companion app come in later phases. See [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## First run (first boot)
@@ -34,6 +35,15 @@ do, Android's trade-in mode blocks PC tools (`adb`).
 
 After that, adb works until you delete the instance. A future phase adds a Pocketdroid setup wizard that does
 these steps for you (see D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
+
+### Windows notes
+- Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
+  command to turn it on (run it as administrator, then restart Windows). Without it the VM runs very slowly.
+- The first time adb starts in your desktop session, **Windows Firewall** may ask whether `adb.exe` may use
+  the network. Pocketdroid only uses adb on 127.0.0.1. Click **Allow** or **Cancel**; if a command seems stuck
+  while this prompt is open, answer the prompt first.
+- `--gpu hardware` is experimental: on some Windows GPU drivers (seen with AMD) it crashes QEMU. The default
+  `auto` (software graphics inside Android) works and is the recommended choice. See D-028.
 
 ## Plan in one minute
 

@@ -237,3 +237,20 @@ is off. `start` falls back to TCG and `status` says `Speed: slow` so the user is
 - QEMU, `qemu-img` and OVMF are also looked up in `C:\Program Files\qemu` (and the macOS app bundle), because
 a fresh SSH/terminal session may not see the installer's PATH entry.
 - **For the ROG:** enable `HypervisorPlatform` and restart Windows, then run the full Windows end-to-end test.
+  Done 2026-12-17 with the user's OK: WHPX is on, `doctor` reports it ready, and the full ROG end-to-end test
+  passed (see `docs/STATUS.md`).
+
+## D-028 — GPU hardware mode stays opt-in; SDL OpenGL crashes on the ROG's AMD driver
+**2026-12-17 (Phase 2).** `--gpu hardware` uses `virtio-gpu-gl-pci` with `-display sdl,gl=on`. On the ROG
+(AMD Ryzen Z1, AMD graphics driver 32.0.31007.6002, QEMU 11.1.0 on Windows 11) QEMU starts, stays alive for a
+few seconds, then crashes with an access violation in the AMD OpenGL driver `atio6axx.dll` (Windows Application
+Error event 1000, exception `0xc0000005`). The same QEMU arguments with `-display sdl,gl=on` stay alive when
+no guest is rendering, so the crash happens when the display path starts using OpenGL. With the default `auto`
+(`virtio-gpu-pci`, `-display sdl,gl=off`) the window opens and shows Android normally (lock screen seen in a
+desktop screenshot).
+- **Decision:** keep `auto` = software rendering inside Android; keep `--gpu hardware` as an opt-in experiment
+  and mark it experimental in the README. Do not try to detect or catch the crash after start; instead tell
+  users to use the default unless they want to try it.
+- **Later options:** QEMU with ANGLE/EGL or a different Windows display backend (for example GTK or
+  egl-headless), or bundling software OpenGL (Mesa llvmpipe) with QEMU. Needs testing on Intel and NVIDIA too.
+  GPU acceleration is not required for the VM to work.
