@@ -77,7 +77,9 @@ Done so far:
   it off); if WHPX is not usable the backend falls back to TCG and `doctor` shows a WARN with the exact steps to
   turn on Windows Hypervisor Platform; disk free space is read with the Windows API; an early QEMU exit is caught
   and turned into a plain error (QEMU output goes to `logs/<id>-qemu.log`); `status` shows the accelerator and
-  says `Speed: slow` when hardware acceleration is off.
+  says `Speed: slow` when hardware acceleration is off; QEMU no longer inherits the caller's stdout pipe on
+  Windows, so `pocketdroid start ... | ...` returns at once instead of waiting until the VM stops (found on the
+  ROG: a piped `start` hung because QEMU kept the PowerShell pipe open).
 - Passed on the ROG (TCG only for now): `doctor` (QEMU, OVMF, disk 658 GB, data folder OK; WHPX WARN), `create`
   (download 1.2 GB, SHA-256 check, unpack, `qemu-img` overlays, UEFI vars), `start --headless` and window mode
   (SDL starts, QEMU process stays alive), `status`, `pause`, `resume`, `stop`, `list`.
