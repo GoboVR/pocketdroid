@@ -351,6 +351,23 @@ fn debug_log(msg: &str) {
     }
 }
 
+fn click_until_kind(
+    ui: &mut dyn UiDriver,
+    x: u32,
+    y: u32,
+    want: ScreenKind,
+    tries: u32,
+) -> Result<bool> {
+    for _ in 0..tries {
+        ui.click(x, y)?;
+        ui.sleep_ms(600);
+        if wait_for_kind(ui, want, Duration::from_secs(8))? == want {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn wait_for_kind(ui: &mut dyn UiDriver, want: ScreenKind, timeout: Duration) -> Result<ScreenKind> {
     let start = Instant::now();
     let mut last = ScreenKind::Unknown;
@@ -418,32 +435,27 @@ pub fn run_wizard(
 
     // Welcome -> Start
     debug_log("click Start");
-    ui.click(1130, 688)?;
-    if wait_for_kind(ui, ScreenKind::Language, Duration::from_secs(30))? != ScreenKind::Language {
+    if !click_until_kind(ui, 1130, 688, ScreenKind::Language, 3)? {
         return Ok(false);
     }
     // Language -> English (United States) (first row)
     debug_log("click English (US)");
-    ui.click(800, 137)?;
-    if wait_for_kind(ui, ScreenKind::DateTime, Duration::from_secs(30))? != ScreenKind::DateTime {
+    if !click_until_kind(ui, 800, 137, ScreenKind::DateTime, 3)? {
         return Ok(false);
     }
     // Date & time -> Next (time zone is applied later with adb)
     debug_log("click Next on Date & time");
-    ui.click(955, 733)?;
-    if wait_for_kind(ui, ScreenKind::Restore, Duration::from_secs(30))? != ScreenKind::Restore {
+    if !click_until_kind(ui, 955, 733, ScreenKind::Restore, 3)? {
         return Ok(false);
     }
     // Restore apps & data -> Skip
     debug_log("click Skip on Restore");
-    ui.click(810, 733)?;
-    if wait_for_kind(ui, ScreenKind::Location, Duration::from_secs(30))? != ScreenKind::Location {
+    if !click_until_kind(ui, 810, 733, ScreenKind::Location, 3)? {
         return Ok(false);
     }
     // Location services -> Next
     debug_log("click Next on Location");
-    ui.click(955, 733)?;
-    if wait_for_kind(ui, ScreenKind::Lineage, Duration::from_secs(30))? != ScreenKind::Lineage {
+    if !click_until_kind(ui, 955, 733, ScreenKind::Lineage, 3)? {
         return Ok(false);
     }
     // LineageOS features -> turn off "Contribute diagnostic data"
@@ -487,28 +499,21 @@ pub fn run_wizard(
     }
     // Protect your phone -> Not now -> Skip anyway
     debug_log("click Not now on Protect");
-    ui.click(720, 302)?;
-    if wait_for_kind(ui, ScreenKind::SkipLockDialog, Duration::from_secs(10))?
-        != ScreenKind::SkipLockDialog
-    {
+    if !click_until_kind(ui, 720, 302, ScreenKind::SkipLockDialog, 3)? {
         return Ok(false);
     }
     debug_log("click Skip anyway");
-    ui.click(843, 448)?;
-    if wait_for_kind(ui, ScreenKind::Theme, Duration::from_secs(30))? != ScreenKind::Theme {
+    if !click_until_kind(ui, 843, 448, ScreenKind::Theme, 3)? {
         return Ok(false);
     }
     // Theme -> Next (keep the dark default for now; the chosen theme is applied with adb)
     debug_log("click Next on Theme");
-    ui.click(955, 733)?;
-    if wait_for_kind(ui, ScreenKind::Navigation, Duration::from_secs(30))? != ScreenKind::Navigation
-    {
+    if !click_until_kind(ui, 955, 733, ScreenKind::Navigation, 3)? {
         return Ok(false);
     }
     // Navigation -> Finish
     debug_log("click Finish on Navigation");
-    ui.click(955, 733)?;
-    if wait_for_kind(ui, ScreenKind::Finishing, Duration::from_secs(30))? != ScreenKind::Finishing {
+    if !click_until_kind(ui, 955, 733, ScreenKind::Finishing, 3)? {
         return Ok(false);
     }
     // Finishing setup -> swipe up to the home screen
