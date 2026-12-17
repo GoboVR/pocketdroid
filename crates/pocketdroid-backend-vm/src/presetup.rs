@@ -188,6 +188,14 @@ pub fn classify(s: &Screen) -> ScreenKind {
     if center.1 > 100 && center.2 > 100 && center.0 < 120 && bg.1 > 25 {
         return ScreenKind::Home;
     }
+    // Settings screens: black background, bright icon in the left pane.
+    if near_black(bg) && bright(p(60, 400)) {
+        // Developer options has the teal header and a back arrow at the top left.
+        if bright(p(510, 60)) && (tealish(p(800, 143)) || tealish(p(1220, 143))) {
+            return ScreenKind::DevOptions;
+        }
+        return ScreenKind::Settings;
+    }
     // Welcome: bright Start button, dark center.
     if bright(p(1130, 688)) && dark(center) {
         return ScreenKind::Welcome;
@@ -213,7 +221,7 @@ pub fn classify(s: &Screen) -> ScreenKind {
         return ScreenKind::Lineage;
     }
     // Protect your phone: empty part of the "Not now" card is at x=1100, no Next button.
-    if card(p(1100, 302)) && dark(p(955, 733)) && dark(bg) {
+    if sum(bg) >= 40 && card(p(1100, 302)) && dark(p(955, 733)) && dark(bg) {
         return ScreenKind::Protect;
     }
     // "Skip screen lock?" dialog: dimmed background and bright "Skip anyway".
@@ -235,14 +243,6 @@ pub fn classify(s: &Screen) -> ScreenKind {
     // "Allow USB debugging?" dialog: bright checkbox/text over a dark panel.
     if bright(p(500, 407)) && bright(p(390, 407)) && dark(p(640, 300)) {
         return ScreenKind::AllowDialog;
-    }
-    // Settings screens: black background, bright icon in the left pane.
-    if near_black(bg) && bright(p(60, 400)) {
-        // Developer options has the teal "Use developer options" header and a back arrow.
-        if bright(p(510, 60)) && (tealish(p(800, 143)) || tealish(p(1220, 143))) {
-            return ScreenKind::DevOptions;
-        }
-        return ScreenKind::Settings;
     }
     ScreenKind::Unknown
 }
@@ -573,8 +573,10 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     if !opened {
         return Ok(false);
     }
-    // Let the Settings screen finish loading.
-    ui.sleep_ms(1500);
+    // The first time Settings opens, a "Swipe up slowly to show the Taskbar" hint pops up.
+    // Tap the gap in the left pane to close it.
+    ui.click(200, 200)?;
+    ui.sleep_ms(1000);
     // Left pane to the bottom -> About phone
     debug_log("scroll left pane and open About phone");
     ui.drag(180, 700, 180, 150)?;
