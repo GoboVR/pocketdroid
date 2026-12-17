@@ -146,8 +146,10 @@ fn run(cli: Cli) -> Result<()> {
                 language: language.unwrap_or_else(|| "en-US".into()),
             };
             let mut printer = ProgressPrinter::new(json);
-            let mut sink = printer.sink();
-            let cfg = backend.create_instance(&req, &mut sink)?;
+            let cfg = {
+                let mut sink = printer.sink();
+                backend.create_instance(&req, &mut sink)?
+            };
             printer.end_line();
             if json {
                 print_json(&json!({"ok": true, "instance": instance_json(&cfg, None)}));
