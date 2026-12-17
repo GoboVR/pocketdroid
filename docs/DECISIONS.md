@@ -261,9 +261,11 @@ instance is pre-set-up? **Answer: yes, that is the plan.**
   A review then fixed `pocketdroid setup` on a reused 23.2 instance: the booted lock screen and black display-off
   frames were Unknown until the 600 s timeout. Added lock-screen checks for both layouts, swipe-up unlock,
   power-key wake after 10 s of a blank frame, resumed Home/Settings/DevOptions states, slow drags for the
-  Settings left pane, and a System reopen in the Developer options retry. Verified on the DELL: reused 23.2
+  Settings left pane, and a System reopen in the Developer options retry.   Verified on the DELL: reused 23.2
   unlocked the lock screen and dismissed the System UI dialog; reused 24.0 woke a blank display with the power
-  key; fresh 23.2 and 24.0 creates still passed. Unit tests: 29 (12 core + 17 backend-vm).
+  key; fresh 23.2 and 24.0 creates still passed. Re-tested on the ROG (Windows 11, WHPX, 24.0): fresh create,
+  fresh-start values and reused setup (power-key wake on a blank display) all passed. Unit tests: 29 (12 core +
+  17 backend-vm).
   Other images (arm64, other screen sizes, 23.2 on Windows) are not tested and may fall back to the manual steps.
 
 ## D-027 — Windows needs WHPX turned on; Pocketdroid probes it and falls back to slow TCG

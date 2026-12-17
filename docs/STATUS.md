@@ -174,6 +174,16 @@ Work in this phase:
   added.
 - The test instances and screen dumps were deleted afterwards.
 
+### Re-test on the ROG after the review fixes (Windows 11, WHPX, LineageOS 24.0 x86_64)
+- The current code (`8306d10` + `5d57154`) passed all 29 tests on the ROG and built the release binary.
+- Fresh `create --version lineage-24.0 --cpus 4 --ram 3072 --language de-DE --theme light --timezone
+  Europe/Berlin ROGSetup24` finished the automatic setup (`ROGSetup24 is ready. USB debugging is on and this PC
+  is allowed.`), `status` showed `Setup: done`. After a fresh start the values were `de-DE`, `Europe/Berlin`,
+  `Night mode: no`, flags 1/1 and `uid=2000(shell)`.
+- Reused `setup` (`pre_setup_done=false`) found the display off, pressed the power key, reached Home, skipped the
+  welcome screen, found adb already allowed, applied the settings and ended `ROGSetup24 is ready. USB debugging
+  is on and this PC is allowed.`; `status` showed `Setup: done`. The instance, data folder and logs were deleted.
+
 ### End-to-end test on the DELL (Linux/KVM, QEMU, LineageOS 24.0 and 23.2 x86_64)
 - Setup for the test: the laptop's QEMU lacks the desktop `virtio-gpu-pci` modules, so an extracted QEMU prefix
   was used without changing the system; KVM was on.
