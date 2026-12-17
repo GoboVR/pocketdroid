@@ -264,15 +264,23 @@ pub struct QmpUi {
     pub width: u32,
     pub height: u32,
     pub shot_path: PathBuf,
+    shot_dir: Option<PathBuf>,
+    shot_count: u32,
 }
 
 impl QmpUi {
     pub fn new(qmp: Qmp, width: u32, height: u32, shot_path: PathBuf) -> Self {
+        let shot_dir = std::env::var_os("POCKETDROID_SETUP_SHOTS").map(PathBuf::from);
+        if let Some(d) = &shot_dir {
+            let _ = std::fs::create_dir_all(d);
+        }
         Self {
             qmp,
             width,
             height,
             shot_path,
+            shot_dir,
+            shot_count: 0,
         }
     }
 }
@@ -290,6 +298,13 @@ impl UiDriver for QmpUi {
             match std::fs::read(&self.shot_path) {
                 Ok(bytes) => {
                     let _ = std::fs::remove_file(&self.shot_path);
+                    if let Some(dir) = &self.shot_dir {
+                        self.shot_count += 1;
+                        let _ = std::fs::write(
+                            dir.join(format!("setup-{:03}.ppm", self.shot_count)),
+                            &bytes,
+                        );
+                    }
                     return Screen::parse_ppm(&bytes);
                 }
                 Err(e) => {
@@ -518,17 +533,35 @@ fn is_master_dialog(s: &Screen) -> bool {
 /// Open Settings, enable Developer options and USB debugging. Returns false on a mismatch.
 pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEvent)) -> Result<bool> {
     progress(ProgressEvent::Step("Turning on USB debugging in Android…".into()));
-    // Home -> app drawer -> Settings
+    // Home -> app drawer -> Settings. Settings can take several seconds to open the first time.
     let mut opened = false;
-    for _ in 0..3 {
-        debug_log("open app drawer and Settings");
-        ui.drag(640, 740, 640, 200)?;
-        ui.sleep_ms(1500);
-        ui.click(845, 343)?;
-        ui.sleep_ms(2500);
+    for attempt in 0..3 {
         let s = ui.capture()?;
-        if matches!(classify(&s), ScreenKind::Settings | ScreenKind::DevOptions) {
+        let k = classify(&s);
+        if matches!(k, ScreenKind::Settings | ScreenKind::DevOptions) {
             opened = true;
+            break;
+        }
+        if k == ScreenKind::Home || attempt == 0 {
+            debug_log("open app drawer and Settings");
+            ui.drag(640, 740, 640, 200)?;
+            ui.sleep_ms(1500);
+        }
+        ui.click(845, 343)?;
+        for _ in 0..15 {
+            ui.sleep_ms(1000);
+            let s = ui.capture()?;
+            let k = classify(&s);
+            debug_log(&format!("after Settings click: {k:?}"));
+            if matches!(k, ScreenKind::Settings | ScreenKind::DevOptions) {
+                opened = true;
+                break;
+            }
+            if k == ScreenKind::Home {
+                break;
+            }
+        }
+        if opened {
             break;
         }
     }
