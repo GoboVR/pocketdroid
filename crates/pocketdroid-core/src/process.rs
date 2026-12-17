@@ -3,6 +3,48 @@
 
 use crate::error::{PdError, Result};
 
+/// Start a child process without letting it inherit our own standard handles on Windows.
+///
+/// Windows `CreateProcess` passes every inheritable handle. A long-lived child (such as the adb
+/// server or QEMU) can then keep the caller's output pipe open, so a piped command like
+/// `pocketdroid status | Out-String` never sees the end of the output. Clearing the inherit flag
+/// for the moment of the spawn stops that. `Command` still gives the child the standard handles
+/// it asked for.
+pub fn spawn_isolated(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
+            fn GetHandleInformation(h: *mut std::ffi::c_void, flags: *mut u32) -> i32;
+            fn SetHandleInformation(h: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+        }
+        const HANDLE_FLAG_INHERIT: u32 = 1;
+        let std_ids: [u32; 3] = [(-10i32) as u32, (-11i32) as u32, (-12i32) as u32];
+        let mut saved: Vec<(*mut std::ffi::c_void, u32)> = Vec::new();
+        for id in std_ids {
+            let h = unsafe { GetStdHandle(id) };
+            if h.is_null() || h == (-1isize as *mut std::ffi::c_void) {
+                continue;
+            }
+            let mut flags = 0u32;
+            if unsafe { GetHandleInformation(h, &mut flags) } != 0 && flags & HANDLE_FLAG_INHERIT != 0 {
+                unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+                saved.push((h, flags));
+            }
+        }
+        let res = cmd.spawn();
+        for (h, flags) in saved {
+            unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, flags & HANDLE_FLAG_INHERIT) };
+        }
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.spawn()
+    }
+}
+
 /// True when `pid` is alive and its command line contains our instance marker.
 /// This stops Pocketdroid from ever signalling a process it did not start.
 pub fn is_our_process(pid: u32, marker: &str) -> bool {

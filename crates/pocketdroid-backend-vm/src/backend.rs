@@ -726,33 +726,9 @@ impl Backend for VmBackend {
                     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
                 }
             }
-            // Do not let QEMU inherit the caller's stdout/stderr pipe (bInheritHandles is true on
-            // Windows). Without this, a piped `pocketdroid start` waits until the VM stops.
-            #[link(name = "kernel32")]
-            extern "system" {
-                fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
-                fn GetHandleInformation(h: *mut std::ffi::c_void, flags: *mut u32) -> i32;
-                fn SetHandleInformation(h: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
-            }
-            const HANDLE_FLAG_INHERIT: u32 = 1;
-            let std_ids: [u32; 3] = [(-10i32) as u32, (-11i32) as u32, (-12i32) as u32];
-            let mut saved: Vec<(*mut std::ffi::c_void, u32)> = Vec::new();
-            for id in std_ids {
-                let h = unsafe { GetStdHandle(id) };
-                if h.is_null() || h == (-1isize as *mut std::ffi::c_void) {
-                    continue;
-                }
-                let mut flags = 0u32;
-                if unsafe { GetHandleInformation(h, &mut flags) } != 0 && flags & HANDLE_FLAG_INHERIT != 0 {
-                    unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
-                    saved.push((h, flags));
-                }
-            }
-            let spawn_res = cmd.spawn();
-            for (h, flags) in saved {
-                unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, flags & HANDLE_FLAG_INHERIT) };
-            }
-            let mut child = spawn_res.map_err(|e| {
+            // Do not let QEMU inherit the caller's stdout/stderr pipe. Without this, a piped
+            // `pocketdroid start` waits until the VM stops.
+            let mut child = pocketdroid_core::process::spawn_isolated(&mut cmd).map_err(|e| {
                 PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
             })?;
             // Catch a quick failure (missing WHPX, bad path, ...) and show the real reason.

@@ -273,8 +273,12 @@ fn download_unverified(spec: &DownloadSpec, dest: &Path, progress: ProgressSink)
 
 /// Run an adb command for a device serial, inheriting the terminal.
 pub fn adb_run(adb: &Path, serial: &str, args: &[String]) -> Result<i32> {
-    let status = adb_command(adb, serial, args).status().map_err(|e| {
+    let mut cmd = adb_command(adb, serial, args);
+    let mut child = crate::process::spawn_isolated(&mut cmd).map_err(|e| {
         PdError::new("adb_error", "adb could not start.").with_details(e.to_string())
+    })?;
+    let status = child.wait().map_err(|e| {
+        PdError::new("adb_error", "adb could not be checked.").with_details(e.to_string())
     })?;
     Ok(status.code().unwrap_or(1))
 }
@@ -293,11 +297,11 @@ pub fn adb_output_timeout(
     args: &[String],
     timeout: Duration,
 ) -> Result<(bool, String, String)> {
-    let mut child = adb_command(adb, serial, args)
-        .stdin(Stdio::null())
+    let mut cmd = adb_command(adb, serial, args);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = crate::process::spawn_isolated(&mut cmd)
         .map_err(|e| PdError::new("adb_error", "adb could not start.").with_details(e.to_string()))?;
     let out_pipe = child.stdout.take();
     let err_pipe = child.stderr.take();
@@ -352,14 +356,13 @@ pub fn adb_command(adb: &Path, serial: &str, args: &[String]) -> Command {
 
 /// Ask adb to connect to a TCP device. Failure is ignored (the next adb call reports the real state).
 pub fn adb_connect(adb: &Path, serial: &str) {
-    let Ok(mut child) = Command::new(adb)
-        .arg("connect")
+    let mut cmd = Command::new(adb);
+    cmd.arg("connect")
         .arg(serial)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    let Ok(mut child) = crate::process::spawn_isolated(&mut cmd) else {
         return;
     };
     let start = Instant::now();
