@@ -16,6 +16,8 @@ pub struct RuntimeInfo {
     pub qmp_port: u16,
     pub headless: bool,
     pub started_at: u64,
+    #[serde(default)]
+    pub accel: String,
 }
 
 pub fn runtime_path(store: &Store, id: &str) -> PathBuf {

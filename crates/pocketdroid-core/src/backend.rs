@@ -83,6 +83,8 @@ pub struct InstanceState {
     pub adb_port: Option<u16>,
     pub qmp_port: Option<u16>,
     pub headless: Option<bool>,
+    /// Accelerator in use (`kvm`, `whpx`, `hvf`, `tcg`).
+    pub accel: Option<String>,
 }
 
 impl InstanceState {
@@ -94,6 +96,7 @@ impl InstanceState {
             adb_port: None,
             qmp_port: None,
             headless: None,
+            accel: None,
         }
     }
 }

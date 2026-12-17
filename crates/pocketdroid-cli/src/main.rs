@@ -304,6 +304,7 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         obj["pid"] = json!(s.pid);
         obj["adb_port"] = json!(s.adb_port);
         obj["headless"] = json!(s.headless);
+        obj["accel"] = json!(s.accel);
     }
     obj
 }
@@ -480,6 +481,13 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
                     "Mode:      {}",
                     if state.headless == Some(true) { "background (no window)" } else { "window" }
                 );
+                if let Some(a) = state.accel.as_deref() {
+                    if a == "tcg" {
+                        println!("Speed:     slow (hardware acceleration is off). Run `pocketdroid doctor` for steps.");
+                    } else {
+                        println!("Speed:     fast ({})", a.to_uppercase());
+                    }
+                }
                 if let Some(v) = android.get("android_version").and_then(|v| v.as_str()) {
                     if !v.is_empty() {
                         println!("Android:   {v}");

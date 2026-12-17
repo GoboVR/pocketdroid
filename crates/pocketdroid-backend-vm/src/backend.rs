@@ -771,6 +771,7 @@ impl Backend for VmBackend {
             qmp_port,
             headless,
             started_at: now_unix(),
+            accel: spec.accel.clone(),
         };
         runtime::write_runtime(&self.store, id, &info)?;
         Ok(InstanceState {
@@ -780,6 +781,7 @@ impl Backend for VmBackend {
             adb_port: Some(adb_port),
             qmp_port: Some(qmp_port),
             headless: Some(headless),
+            accel: Some(spec.accel.clone()),
         })
     }
 
@@ -849,6 +851,7 @@ impl Backend for VmBackend {
                     adb_port: Some(r.adb_port),
                     qmp_port: Some(r.qmp_port),
                     headless: Some(r.headless),
+                    accel: if r.accel.is_empty() { None } else { Some(r.accel.clone()) },
                 })
             }
             Some(_) => {
