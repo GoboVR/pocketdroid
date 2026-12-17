@@ -59,7 +59,8 @@ If the automatic setup cannot match the Android screen (for example a different 
   just applies the saved language, theme and time zone. `pocketdroid create --no-setup ...` skips the automatic
   setup completely and you do the steps above by hand.
 
-The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800). Other LineageOS versions may need an
+The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800) on Windows and Linux, and on LineageOS
+23.2 (x86_64, 1280x800) on Linux. Other LineageOS versions, arm64 images and other screen sizes may need an
 update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 ### Windows notes

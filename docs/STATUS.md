@@ -134,7 +134,8 @@ Work in this phase:
   automatic setup; new `setup <name>` command retries it on a stopped instance. `status` shows Language, Theme,
   Time zone and Setup; `start` shows the manual steps only while setup is not finished.
 - VM backend: new `presetup.rs` (`classify` pixel probes for the 1280x800 LineageOS screens, QMP input through
-  `UiDriver`, welcome wizard, Settings/USB debugging, adb Allow, `apply_settings`). `Qmp` gained
+  `UiDriver`, welcome wizard, Settings/USB debugging, adb Allow, `apply_settings`). `UiLayout` picks the
+  LineageOS 24.0 wide layout or the 23.2 classic layout from `version_id`. `Qmp` gained
   `screendump_ppm`, absolute mouse move/click/drag/slow-drag, scroll and key send; mock tests cover the QMP
   message format and the setup state machine.
 - `first_run_setup` starts the instance headless, drives the welcome wizard (LineageOS 24.0, English/dark),
@@ -145,10 +146,10 @@ Work in this phase:
 - If a screen does not match, it stops the instance and returns `done=false` with a plain message (finish the
   welcome screen in a window, then `pocketdroid setup <name>`). `setup` on an instance that is already at the
   home or lock screen skips the welcome screen and continues with Settings, Allow and the saved options.
-- Screen checks are pinned to the tested LineageOS 24.0 x86_64 layout (1280x800). Optional debug aids:
-  `POCKETDROID_SETUP_DEBUG=1` logs the recognized screens; `POCKETDROID_SETUP_SHOTS=<dir>` saves each captured
-  screen as a PPM file.
-- Unit tests: 25 pass locally (`cargo test --workspace`: 12 core + 13 backend-vm).
+- Screen checks are pinned to the tested LineageOS 1280x800 layouts: 24.0 (`wide`, teal accent) and 23.2
+  (`classic`, gold accent). Optional debug aids: `POCKETDROID_SETUP_DEBUG=1` logs the recognized screens;
+  `POCKETDROID_SETUP_SHOTS=<dir>` saves each captured screen as a PPM file.
+- Unit tests: 27 pass locally (`cargo test --workspace`: 12 core + 15 backend-vm).
 
 ### End-to-end test on the ROG (Windows 11, WHPX, QEMU 11.1.0, LineageOS 24.0 x86_64)
 - `create --cpus 4 --ram 3072 --language de-DE --theme light --timezone Europe/Berlin SetupTest7`: the
@@ -173,7 +174,36 @@ Work in this phase:
   added.
 - The test instances and screen dumps were deleted afterwards.
 
+### End-to-end test on the DELL (Linux/KVM, QEMU, LineageOS 24.0 and 23.2 x86_64)
+- Setup for the test: the laptop's QEMU lacks the desktop `virtio-gpu-pci` modules, so an extracted QEMU prefix
+  was used without changing the system; KVM was on.
+- LineageOS 24.0: `create --version lineage-24.0 --cpus 4 --ram 3072 --language de-DE --theme light
+  --timezone Europe/Berlin` finished the whole automatic setup inside `create` (`DellAuto24b is ready. USB
+  debugging is on and this PC is allowed.`), `status` showed `Setup: done`. After a fresh start:
+  `cmd locale get-device-locale` and `getprop persist.sys.locale` = `de-DE`, `persist.sys.timezone` =
+  `Europe/Berlin`, `cmd uimode night` = `Night mode: no`, `user_setup_complete=1`, `device_provisioned=1`,
+  `id` = `uid=2000(shell)`. Stopped again.
+- LineageOS 23.2: the same fresh `create` with `--version lineage-23.2` finished the whole automatic setup
+  inside `create` (`DellAuto232 is ready. USB debugging is on and this PC is allowed.`), `status` showed
+  `Setup: done`. Fresh start values were the same as 24.0 (`de-DE`, `Europe/Berlin`, `Night mode: no`, flags
+  1/1, uid 2000). Stopped again.
+- An earlier 23.2 run with `create --no-setup` then `pocketdroid setup` stayed on an Unknown screen after the
+  first failed attempt; a fresh `create` is the reliable full test for now (see Known limits).
+
 ### Found and fixed during the test
+- LineageOS 23.2 uses a centered classic wizard with gold accents and its own Settings layout. Added
+  `UiLayout` (from `version_id`), `classify_classic`, classic wizard/Settings/Allow flows, gold ON-switch
+  detection, and a rare `System UI isn't responding` dialog handler (tap Wait at `(470,437)`).
+- The 23.2 kernel boot console is black and grey and looked like some wizard screens. Added `has_ui_colors` to
+  reject greyscale frames and `gold_wallpaper` for the classic Home screen.
+- 24.0 wizard: after Location, the transition briefly dimmed the screen and the telemetry read was wrong. The
+  flow now waits 1 s before reading the switch, probes `(1195,172)` for teal, and retries Next until Protect
+  appears (up to 6 s per try, 3 tries).
+- 24.0 Settings: fast drags on the System page sometimes stopped one row short, so the click at y=526 opened
+  Backup instead of Developer options and the retry loop stayed on that subpage. The System scroll now uses four
+  slow drags, which clamp at the bottom for both 24.0 (Developer options at y=526) and 23.2 (y=582).
+- 23.2 Settings: the first switch below the sticky "Use developer options" bar is USB debugging at a variable y
+  (for example y=558); classic Settings finds it and accepts the adb Allow dialog.
 - The first automatic run stopped at the Settings screen: the first-open "Swipe up slowly to show the Taskbar"
   hint made Settings look like the wizard's Protect screen, and mouse-wheel scrolling did not scroll. Fixed by
   recognizing Settings (black background + left-pane icon) before the wizard checks, closing the hint with a tap
@@ -186,13 +216,16 @@ Work in this phase:
   terminated" lines to the user.
 
 ### Known limits after D-026
-- Only LineageOS 24.0 x86_64 at 1280x800 on Windows/WHPX (ROG) was tested with the automatic pre-setup.
-  LineageOS 23.2 and arm64 images are not tested and may hit the fallback.
-- The Linux/DELL path and the window-mode fallback (finishing the welcome screen in a window by hand) were not
-  re-tested for D-026; the fallback message, the headless `setup` retry, and an already-finished non-English
-  instance (adb fast path) were tested. If the user finishes the welcome screen by hand in a non-English
-  language *and* does not turn on USB debugging, the Settings icon position in that localized app drawer is
-  not handled; turning on USB debugging by hand or running `setup` after it uses the adb fast path.
+- Tested with the automatic pre-setup at 1280x800: LineageOS 24.0 x86_64 on Windows/WHPX (ROG) and Linux/KVM
+  (DELL); LineageOS 23.2 x86_64 on Linux/KVM (DELL). arm64 images, other screen sizes, and 23.2 on Windows were
+  not tested and may hit the fallback.
+- The window-mode fallback (finishing the welcome screen in a window by hand) was not re-tested for D-026; the
+  fallback message, the headless `setup` retry, and an already-finished non-English instance (adb fast path)
+  were tested. If the user finishes the welcome screen by hand in a non-English language *and* does not turn on
+  USB debugging, the Settings icon position in that localized app drawer is not handled; turning on USB
+  debugging by hand or running `setup` after it uses the adb fast path.
+- `pocketdroid setup` on a 23.2 instance after a failed automatic attempt stayed on an Unknown screen for more
+  than 8 minutes in one test. A fresh `create` worked. Retry on a reused 23.2 instance needs more work.
 - Interactive prompts (`Language ... [en-US]:`) were not tested in a real TTY; non-interactive defaults and
   explicit flags were tested.
 - On Windows the default time zone is `UTC` unless `--timezone` or the prompt value is given (the host time
@@ -203,4 +236,5 @@ Work in this phase:
   backend calls.
 - Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
   GPUs; D-028).
-- Test the automatic pre-setup on LineageOS 23.2 and on the DELL (Linux/KVM) when those images are needed.
+- Test the automatic pre-setup on other LineageOS images (arm64, 23.2 on Windows) and screen sizes when needed.
+- Check why `pocketdroid setup` can stay on an Unknown screen on a reused 23.2 instance.

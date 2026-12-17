@@ -1015,15 +1015,16 @@ impl Backend for VmBackend {
                 PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
             })?;
             let mut ui = QmpUi::new(qmp, cfg.width, cfg.height, shot_path.clone());
-            if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600))? {
+            let layout = presetup::UiLayout::for_version(&cfg.version_id);
+            if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600), layout)? {
                 return Ok(false);
             }
             let adb_bin = pocketdroid_core::adb::ensure_adb(&self.store, progress)?;
             if !presetup::adb_ready(&adb_bin, &serial) {
-                if !presetup::run_settings(&mut ui, progress)? {
+                if !presetup::run_settings(&mut ui, progress, layout)? {
                     return Ok(false);
                 }
-                if !presetup::allow_adb(&mut ui, &adb_bin, &serial, progress)? {
+                if !presetup::allow_adb(&mut ui, &adb_bin, &serial, progress, layout)? {
                     return Ok(false);
                 }
             } else {

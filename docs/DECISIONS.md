@@ -250,8 +250,15 @@ instance is pre-set-up? **Answer: yes, that is the plan.**
   welcome part is skipped, and if adb already works (USB debugging on, this PC allowed) the Settings steps are
   skipped too and only the saved options are applied. taskkill output is captured so a normal stop does not
   print harmless Windows errors.
-- The screen checks are pixel probes for the fixed 1280x800 layout. The flow is pinned to the tested LineageOS
-  24.0 x86_64 image; 23.2 and other screen sizes are not tested and may fall back to the manual steps.
+- The screen checks are pixel probes for 1280x800. `UiLayout` comes from `version_id`: `lineage-24.0` uses the
+  wide layout with teal accents and `lineage-23.2` uses the classic centered layout with gold accents.
+- **23.2 and Linux/KVM update (2026-12-17):** tested fresh automatic `create` for both LineageOS 24.0 and 23.2
+  x86_64 on the DELL (Linux/KVM) with `de-DE`, `light`, `Europe/Berlin`; both finished and fresh-start checks
+  passed. 23.2 needed `classify_classic`, gold ON-switch checks, a greyscale boot-console reject,
+  `gold_wallpaper` for Home, and a Wait tap for the rare `System UI isn't responding` dialog. 24.0 needed a
+  wait before the telemetry read and a retry until Protect. In Settings, the System list now scrolls with slow
+  drags to the bottom before clicking Developer options (fast drags could stop one row short and open Backup).
+  Other images (arm64, other screen sizes, 23.2 on Windows) are not tested and may fall back to the manual steps.
 
 ## D-027 — Windows needs WHPX turned on; Pocketdroid probes it and falls back to slow TCG
 **2026-12-17 (Phase 2).** On the ROG (Windows 11, QEMU 11.1.0 from `winget install
