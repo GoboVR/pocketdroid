@@ -154,6 +154,27 @@ pub fn toggle_state(p: (u8, u8, u8)) -> Option<bool> {
     }
 }
 
+/// Read a switch in the right pane at vertical position `y` (the switch is near x=1195..1245).
+pub fn toggle_at(s: &Screen, y: u32) -> Option<bool> {
+    let mut off = false;
+    for x in (1195..=1245).step_by(5) {
+        for dy in [0i32, -5, 5] {
+            let yy = (y as i32 + dy).max(0) as u32;
+            if let Some(state) = toggle_state(s.pixel(x, yy)) {
+                if state {
+                    return Some(true);
+                }
+                off = true;
+            }
+        }
+    }
+    if off {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Recognize the current Android screen from a few stable pixel probes.
 pub fn classify(s: &Screen) -> ScreenKind {
     if s.width != 1280 || s.height != 800 {
@@ -231,6 +252,8 @@ pub trait UiDriver {
     fn capture(&mut self) -> Result<Screen>;
     fn click(&mut self, x: u32, y: u32) -> Result<()>;
     fn drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()>;
+    /// Move slowly without a fling, so the list moves by the same amount each time.
+    fn slow_drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()>;
     fn scroll(&mut self, x: u32, y: u32, ticks: i32) -> Result<()>;
     fn sleep_ms(&mut self, ms: u64);
 }
@@ -291,6 +314,11 @@ impl UiDriver for QmpUi {
     fn drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()> {
         self.qmp
             .drag_abs(x1, y1, x2, y2, self.width, self.height, 12)
+    }
+
+    fn slow_drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()> {
+        self.qmp
+            .slow_drag_abs(x1, y1, x2, y2, self.width, self.height)
     }
 
     fn scroll(&mut self, x: u32, y: u32, ticks: i32) -> Result<()> {
@@ -507,6 +535,8 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     if !opened {
         return Ok(false);
     }
+    // Let the Settings screen finish loading.
+    ui.sleep_ms(1500);
     // Left pane to the bottom -> About phone
     debug_log("scroll left pane and open About phone");
     ui.drag(180, 700, 180, 150)?;
@@ -515,6 +545,13 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
     ui.sleep_ms(600);
     ui.click(200, 225)?;
     ui.sleep_ms(2000);
+    // About phone opens at the top; scroll the right pane to the bottom (Build number).
+    ui.slow_drag(860, 650, 860, 350)?;
+    ui.sleep_ms(500);
+    ui.slow_drag(860, 650, 860, 350)?;
+    ui.sleep_ms(500);
+    ui.slow_drag(860, 650, 860, 350)?;
+    ui.sleep_ms(800);
     // Tap Build number 8 times to unlock Developer options
     debug_log("tap Build number 8 times");
     for _ in 0..8 {
@@ -561,44 +598,45 @@ pub fn run_settings(ui: &mut dyn UiDriver, progress: &mut dyn FnMut(ProgressEven
             ui.sleep_ms(2000);
         }
     }
-    // Scroll down to the Debugging section (USB debugging lands at y=725).
+    // Scroll down with slow drags: USB debugging lands at y=732 (or y=450 after one more).
     debug_log("scroll to USB debugging");
-    ui.scroll(860, 400, 10)?;
-    ui.sleep_ms(1500);
-    let mut enabled = false;
-    for _ in 0..10 {
-        let s = ui.capture()?;
-        match toggle_state(s.pixel(1220, 725)) {
-            Some(true) => {
-                enabled = true;
-                break;
-            }
-            Some(false) => {
-                debug_log("click USB debugging toggle");
-                ui.click(1220, 725)?;
-                ui.sleep_ms(1200);
-                let s2 = ui.capture()?;
-                if toggle_state(s2.pixel(1220, 725)) == Some(true) {
-                    enabled = true;
-                    break;
-                }
-                if bright(s2.pixel(1096, 466)) {
-                    ui.click(1096, 466)?;
-                    ui.sleep_ms(1500);
-                }
-                let s3 = ui.capture()?;
-                if toggle_state(s3.pixel(1220, 725)) == Some(true) {
-                    enabled = true;
-                    break;
-                }
-            }
-            None => {
-                ui.scroll(860, 400, 2)?;
-                ui.sleep_ms(1000);
-            }
+    ui.slow_drag(860, 650, 860, 350)?;
+    ui.sleep_ms(600);
+    ui.slow_drag(860, 650, 860, 350)?;
+    ui.sleep_ms(1000);
+    let mut usb_y = 0u32;
+    let s = ui.capture()?;
+    if toggle_at(&s, 732).is_some() {
+        usb_y = 732;
+    } else {
+        ui.slow_drag(860, 650, 860, 350)?;
+        ui.sleep_ms(1000);
+        let s2 = ui.capture()?;
+        if toggle_at(&s2, 450).is_some() {
+            usb_y = 450;
         }
     }
-    Ok(enabled)
+    if usb_y == 0 {
+        return Ok(false);
+    }
+    let s = ui.capture()?;
+    if toggle_at(&s, usb_y) == Some(true) {
+        return Ok(true);
+    }
+    debug_log(&format!("click USB debugging toggle at y={usb_y}"));
+    ui.click(1220, usb_y)?;
+    ui.sleep_ms(1200);
+    let s2 = ui.capture()?;
+    if bright(s2.pixel(1096, 466)) {
+        // "Allow USB debugging?" -> OK
+        ui.click(1096, 466)?;
+        ui.sleep_ms(1500);
+    }
+    let s3 = ui.capture()?;
+    if toggle_at(&s3, usb_y) == Some(true) {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn adb_shell(adb: &Path, serial: &str, args: &[&str]) -> Result<(bool, String, String)> {
@@ -849,7 +887,7 @@ mod tests {
         system_open: bool,
         right_scrolled: bool,
         master_on: bool,
-        scrolled: bool,
+        dev_scrolls: u32,
         usb_on: bool,
         telemetry_on: bool,
     }
@@ -865,7 +903,7 @@ mod tests {
                 system_open: false,
                 right_scrolled: false,
                 master_on: false,
-                scrolled: false,
+                dev_scrolls: 0,
                 usb_on: false,
                 telemetry_on: true,
             }
@@ -885,15 +923,15 @@ mod tests {
                     if !self.master_on {
                         set(&mut s, 1220, 143, (0x3f, 0x49, 0x4b));
                     }
-                    if self.scrolled {
+                    if self.dev_scrolls >= 2 {
                         let c = if self.usb_on {
                             (0x30, 0x69, 0x70)
                         } else {
                             (0x3f, 0x49, 0x4b)
                         };
-                        set(&mut s, 1220, 725, c);
+                        set(&mut s, 1220, 732, c);
                     } else {
-                        set(&mut s, 1220, 725, (0x24, 0x2e, 0x2f));
+                        set(&mut s, 1220, 732, (0x24, 0x2e, 0x2f));
                     }
                 }
                 _ => {}
@@ -940,7 +978,7 @@ mod tests {
                         self.master_on = true;
                     } else if (x, y) == (1096, 460) {
                         // "Allow development settings?" OK
-                    } else if self.scrolled && (x, y) == (1220, 725) {
+                    } else if self.dev_scrolls >= 2 && (x, y) == (1220, 732) {
                         self.usb_on = true;
                     } else if (x, y) == (1096, 466) {
                         // "Turn on USB debugging?" OK
@@ -968,10 +1006,16 @@ mod tests {
             Ok(())
         }
 
-        fn scroll(&mut self, _x: u32, _y: u32, ticks: i32) -> Result<()> {
-            if self.kind == ScreenKind::DevOptions && ticks > 0 {
-                self.scrolled = true;
+        fn slow_drag(&mut self, x1: u32, _y1: u32, _x2: u32, _y2: u32) -> Result<()> {
+            if self.kind == ScreenKind::Settings && x1 == 860 {
+                self.right_scrolled = true;
+            } else if self.kind == ScreenKind::DevOptions {
+                self.dev_scrolls += 1;
             }
+            Ok(())
+        }
+
+        fn scroll(&mut self, _x: u32, _y: u32, _ticks: i32) -> Result<()> {
             Ok(())
         }
 

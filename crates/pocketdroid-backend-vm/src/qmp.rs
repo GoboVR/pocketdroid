@@ -171,6 +171,32 @@ impl Qmp {
         self.button("left", false)
     }
 
+    /// Drag without a fling: move slowly, hold at the end, then release. The list moves by
+    /// about the finger distance, so repeated drags reach the same place every time.
+    pub fn slow_drag_abs(
+        &mut self,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        let steps = 20u32;
+        self.move_abs(x1, y1, width, height)?;
+        std::thread::sleep(Duration::from_millis(200));
+        self.button("left", true)?;
+        std::thread::sleep(Duration::from_millis(150));
+        for i in 1..=steps {
+            let x = x1 as i64 + (x2 as i64 - x1 as i64) * i as i64 / steps as i64;
+            let y = y1 as i64 + (y2 as i64 - y1 as i64) * i as i64 / steps as i64;
+            self.move_abs(x.max(0) as u32, y.max(0) as u32, width, height)?;
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        self.button("left", false)
+    }
+
     /// Send mouse wheel ticks at a screen pixel (positive = down).
     pub fn scroll_abs(&mut self, x: u32, y: u32, width: u32, height: u32, ticks: i32) -> Result<()> {
         self.move_abs(x, y, width, height)?;
