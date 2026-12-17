@@ -213,7 +213,7 @@ pub fn classify(s: &Screen) -> ScreenKind {
         return ScreenKind::Lineage;
     }
     // Protect your phone: card at top and at "Not now", no Next button.
-    if card(p(800, 137)) && card(p(720, 302)) && dark(p(955, 733)) {
+    if card(p(800, 150)) && card(p(720, 302)) && dark(p(955, 733)) {
         return ScreenKind::Protect;
     }
     // "Skip screen lock?" dialog: dimmed background and bright "Skip anyway".
@@ -820,7 +820,8 @@ mod tests {
                 set(&mut s, 1195, 172, (0x58, 0x8f, 0x97));
             }
             ScreenKind::Protect => {
-                set(&mut s, 800, 137, (0x24, 0x2e, 0x2f));
+                set(&mut s, 800, 137, (0xd3, 0xdc, 0xde));
+                set(&mut s, 800, 150, (0x24, 0x2e, 0x2f));
                 set(&mut s, 720, 302, (0x24, 0x2e, 0x2f));
                 set(&mut s, 955, 733, (0x11, 0x18, 0x19));
             }
