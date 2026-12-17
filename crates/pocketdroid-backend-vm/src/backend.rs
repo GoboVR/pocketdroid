@@ -68,7 +68,7 @@ impl VmBackend {
         let zip_path = img_dir.join(asset.file_name);
         let spec = DownloadSpec {
             label: format!("LineageOS {} (Android {}) image", asset.lineage, asset.android),
-            url: asset.url.clone(),
+            url: asset.url.to_string(),
             mirrors: self
                 .store
                 .config

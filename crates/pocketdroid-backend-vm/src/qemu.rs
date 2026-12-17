@@ -62,51 +62,51 @@ pub fn gpu_choice(gpu: GpuMode, headless: bool) -> (&'static str, Vec<String>) {
     (device, display)
 }
 
+fn push_all(a: &mut Vec<String>, items: &[&str]) {
+    for i in items {
+        a.push((*i).to_string());
+    }
+}
+
 pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
-    let mut push = |items: &[&str]| {
-        for i in items {
-            a.push((*i).to_string());
-        }
-    };
-    let mut push_owned = |items: Vec<String>| a.extend(items);
 
-    push(&["-name", &format!("pocketdroid-{}", s.marker)]);
+    push_all(&mut a, &["-name", &format!("pocketdroid-{}", s.marker)]);
     if s.arch == "arm64" {
         if s.machine_is_virt_kvm() {
-            push(&["-machine", "virt,gic-version=3,highmem=off"]);
+            push_all(&mut a, &["-machine", "virt,gic-version=3,highmem=off"]);
         } else {
-            push(&["-machine", "virt"]);
+            push_all(&mut a, &["-machine", "virt"]);
         }
     } else {
-        push(&["-machine", "q35"]);
+        push_all(&mut a, &["-machine", "q35"]);
     }
-    push(&["-vga", "none"]);
-    push(&["-accel", &s.accel]);
+    push_all(&mut a, &["-vga", "none"]);
+    push_all(&mut a, &["-accel", &s.accel]);
     match (s.arch.as_str(), s.accel.as_str()) {
-        ("arm64", "tcg") => push(&["-cpu", "max,pauth-impdef=on"]),
-        (_, "tcg") => push(&["-cpu", "max"]),
-        _ => push(&["-cpu", "host"]),
+        ("arm64", "tcg") => push_all(&mut a, &["-cpu", "max,pauth-impdef=on"]),
+        (_, "tcg") => push_all(&mut a, &["-cpu", "max"]),
+        _ => push_all(&mut a, &["-cpu", "host"]),
     }
-    push(&["-m", &s.ram_mb.to_string()]);
-    push(&["-smp", &s.cpus.to_string()]);
+    push_all(&mut a, &["-m", &s.ram_mb.to_string()]);
+    push_all(&mut a, &["-smp", &s.cpus.to_string()]);
 
     // System disk (vda) boots first, then user data (vdb), same order as the upstream README.
-    push(&["-device", "virtio-blk-pci,drive=vda,bootindex=0"]);
-    push(&["-device", "virtio-blk-pci,drive=vdb,bootindex=1"]);
-    push_owned(vec![
-        "-drive".into(),
+    push_all(&mut a, &["-device", "virtio-blk-pci,drive=vda,bootindex=0"]);
+    push_all(&mut a, &["-device", "virtio-blk-pci,drive=vdb,bootindex=1"]);
+    a.extend(vec![
+        "-drive".to_string(),
         format!("if=pflash,unit=1,file={}", s.efi_vars.display()),
     ]);
-    push_owned(vec![
-        "-drive".into(),
+    a.extend(vec![
+        "-drive".to_string(),
         format!(
             "file={},if=none,id=vda,discard=unmap,detect-zeroes=unmap,format=qcow2",
             s.system_disk.display()
         ),
     ]);
-    push_owned(vec![
-        "-drive".into(),
+    a.extend(vec![
+        "-drive".to_string(),
         format!(
             "file={},if=none,id=vdb,discard=unmap,detect-zeroes=unmap,format=qcow2",
             s.userdata_disk.display()
@@ -114,9 +114,9 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     ]);
 
     // Network: only localhost ports are opened; 5555 = adb, 5554 = fastbootd.
-    push(&["-device", "virtio-net-pci,netdev=net0"]);
-    push_owned(vec![
-        "-netdev".into(),
+    push_all(&mut a, &["-device", "virtio-net-pci,netdev=net0"]);
+    a.extend(vec![
+        "-netdev".to_string(),
         format!(
             "user,id=net0,hostfwd=tcp:127.0.0.1:{}-:5555,hostfwd=tcp:127.0.0.1:{}-:5554",
             s.adb_port, s.fastboot_port
@@ -124,20 +124,20 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     ]);
 
     // Input and misc devices.
-    push(&["-device", "qemu-xhci,id=usb-bus"]);
-    push(&["-device", "usb-tablet,bus=usb-bus.0"]);
-    push(&["-device", "usb-kbd,bus=usb-bus.0"]);
-    push(&["-device", "virtio-serial"]);
-    push(&["-device", "virtio-rng-pci"]);
+    push_all(&mut a, &["-device", "qemu-xhci,id=usb-bus"]);
+    push_all(&mut a, &["-device", "usb-tablet,bus=usb-bus.0"]);
+    push_all(&mut a, &["-device", "usb-kbd,bus=usb-bus.0"]);
+    push_all(&mut a, &["-device", "virtio-serial"]);
+    push_all(&mut a, &["-device", "virtio-rng-pci"]);
 
     // GPU + display.
     let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless);
-    push(&["-device", gpu_device]);
-    push_owned(display_args);
+    push_all(&mut a, &["-device", gpu_device]);
+    a.extend(display_args);
 
     // UEFI firmware (code read-only, variables per instance).
-    push_owned(vec![
-        "-drive".into(),
+    a.extend(vec![
+        "-drive".to_string(),
         format!(
             "if=pflash,unit=0,file={},file.locking=off,format=raw,readonly=on",
             s.ovmf_code.display()
@@ -145,20 +145,20 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     ]);
 
     // QMP on localhost only (used for pause/resume and clean shutdown).
-    push_owned(vec![
-        "-qmp".into(),
+    a.extend(vec![
+        "-qmp".to_string(),
         format!("tcp:127.0.0.1:{},server=on,wait=off", s.qmp_port),
     ]);
-    push_owned(vec![
-        "-serial".into(),
+    a.extend(vec![
+        "-serial".to_string(),
         format!("file:{}", s.serial_log.display()),
     ]);
     if s.daemonize {
-        push_owned(vec![
-            "-pidfile".into(),
+        a.extend(vec![
+            "-pidfile".to_string(),
             s.pid_file.display().to_string(),
         ]);
-        push(&["-daemonize"]);
+        push_all(&mut a, &["-daemonize"]);
     }
     a
 }
