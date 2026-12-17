@@ -192,8 +192,8 @@ pub fn classify(s: &Screen) -> ScreenKind {
     if bright(p(1130, 688)) && dark(center) {
         return ScreenKind::Welcome;
     }
-    // Language list: light text in the first row, dark title area.
-    if bright(p(800, 137)) && dark(p(300, 137)) && dark(bg) {
+    // Language list: light text in the first row at two points, dark title area.
+    if bright(p(800, 137)) && bright(p(200, 137)) && dark(p(300, 137)) && dark(bg) {
         return ScreenKind::Language;
     }
     // Date & time: time zone card at y=390, dark top area.
@@ -797,6 +797,7 @@ mod tests {
                 set(&mut s, 1130, 688, (0x9c, 0xcf, 0xd7));
             }
             ScreenKind::Language => {
+                set(&mut s, 200, 137, (0xdd, 0xe7, 0xe9));
                 set(&mut s, 800, 137, (0xdd, 0xe7, 0xe9));
                 set(&mut s, 800, 150, (0x24, 0x2e, 0x2f));
             }
