@@ -224,3 +224,16 @@ instance is pre-set-up? **Answer: yes, that is the plan.**
 - **Where:** the helper (`first_run_setup` in the VM backend) and `create --prep`/default pre-setup come with
   the GUI wizard (after Phase 2, once window mode on Windows is proven). Until then, the README explains the
   manual steps.
+
+## D-027 — Windows needs WHPX turned on; Pocketdroid probes it and falls back to slow TCG
+**2026-12-17 (Phase 2).** On the ROG (Windows 11, QEMU 11.1.0 from `winget install
+SoftwareFreedomConservancy.QEMU`) the QEMU binary lists `whpx` in `-accel help`, but starting fails with
+`WHPX: No accelerator found` while the optional feature `HypervisorPlatform` is `Disabled`. Enabling it needs
+administrator rights and a Windows restart, so Pocketdroid never turns it on silently.
+- Pocketdroid probes WHPX by starting QEMU paused for up to 2.5 s with `-accel whpx` (a missing feature makes QEMU
+exit at once with an error; a working one keeps running). `doctor` shows WARN and the exact steps (Windows
+features dialog or `dism /online /enable-feature /featurename:HypervisorPlatform /all`, then restart) when WHPX
+is off. `start` falls back to TCG and `status` says `Speed: slow` so the user is never surprised by a slow VM.
+- QEMU, `qemu-img` and OVMF are also looked up in `C:\Program Files\qemu` (and the macOS app bundle), because
+a fresh SSH/terminal session may not see the installer's PATH entry.
+- **For the ROG:** enable `HypervisorPlatform` and restart Windows, then run the full Windows end-to-end test.

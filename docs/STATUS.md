@@ -65,8 +65,31 @@ Tested the release binary with a fresh data folder and the whole cycle. All of t
 - macOS: CI runner queued/cancelled; no local test.
 - No GUI, no Windows/ROG test, no installers, no GApps/microG/Magisk add-ons yet.
 
-## Next: Phase 2 — Windows/ROG (WHPX, GPU, window mode)
-- Run on the ROG (Windows 11, Hyper-V/WHPX): check `-accel whpx`, SDL window with OpenGL, single-instance
-  lifecycle, installer prerequisites, QEMU/OVMF/adb paths on Windows.
+## Phase 2 — Windows/ROG (in progress, 2026-12-17)
+Machine: ASUS ROG Ally (AMD Ryzen Z1, 11.7 GB RAM, 6 cores), Windows 11 IoT Enterprise LTSC 26100, admin user
+`Gobo`, 658 GB free. Reached over SSH (`rog`).
+
+Done so far:
+- QEMU 11.1.0 installed on the ROG with `winget install SoftwareFreedomConservancy.QEMU`. Repo built on the ROG:
+  `cargo build --release` and 16 unit tests pass on Windows.
+- Windows fixes: QEMU, `qemu-img` and OVMF are found in `C:\Program Files\qemu` (and macOS app bundle paths) even
+  when a new shell has no PATH entry; WHPX is checked by probing QEMU (a build can list WHPX while Windows has
+  it off); if WHPX is not usable the backend falls back to TCG and `doctor` shows a WARN with the exact steps to
+  turn on Windows Hypervisor Platform; disk free space is read with the Windows API; an early QEMU exit is caught
+  and turned into a plain error (QEMU output goes to `logs/<id>-qemu.log`); `status` shows the accelerator and
+  says `Speed: slow` when hardware acceleration is off.
+- Passed on the ROG (TCG only for now): `doctor` (QEMU, OVMF, disk 658 GB, data folder OK; WHPX WARN), `create`
+  (download 1.2 GB, SHA-256 check, unpack, `qemu-img` overlays, UEFI vars), `start --headless` and window mode
+  (SDL starts, QEMU process stays alive), `status`, `pause`, `resume`, `stop`, `list`.
+- Not done yet: full Android boot on the ROG, `adb` download/install on Windows, GPU (`--gpu hardware`) test,
+  creation-time setup (D-026).
+
+Blocked on the ROG: **Windows Hypervisor Platform is turned off** (`HypervisorPlatform: Disabled`; QEMU answers
+`WHPX: No accelerator found`). Turning it on needs administrator rights and a Windows restart, so it is waiting
+for the user's OK. Without WHPX the ROG can only run Android in slow TCG mode, so the full Windows boot and
+end-to-end test wait for that restart.
+
+## Next after Phase 2
+- Finish the ROG test with WHPX: full boot, first-run setup, adb, install, screenshot, GPU hardware mode.
 - Add the creation-time setup plan (D-026): Pocketdroid asks language, theme, time zone at create, then
   pre-sets-up Android (finish welcome screen, USB debugging, allow key) so the user does not have to.
