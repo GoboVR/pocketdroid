@@ -273,13 +273,24 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
 
 /// Ask QEMU whether a device model exists in this build (catches partial distro packages).
 pub fn qemu_has_device(qemu_bin: &Path, device: &str) -> bool {
-    std::process::Command::new(qemu_bin)
+    // QEMU exits with code 0 even when the device is unknown, so read the output.
+    match std::process::Command::new(qemu_bin)
         .args(["-device", &format!("{device},help")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .output()
+    {
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out.status.success()
+                && !text.contains("not found")
+                && !text.contains("No such device")
+                && text.contains("Driver")
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]

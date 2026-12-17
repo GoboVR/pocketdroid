@@ -50,7 +50,7 @@ impl VmBackend {
     pub fn image_ready(&self, asset: &ImageAsset) -> bool {
         let marker = self.verified_marker(asset);
         let ok = fs::read_to_string(&marker)
-            .map(|s| s.trim() == asset.sha256)
+            .map(|s| s.lines().next().map(|l| l.trim() == asset.sha256).unwrap_or(false))
             .unwrap_or(false);
         ok && self.base_dir(asset).join("vda.qcow2").is_file()
             && self.base_dir(asset).join("vdb.qcow2").is_file()
