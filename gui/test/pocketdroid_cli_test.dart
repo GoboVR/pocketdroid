@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests for the CLI JSON adapter and preference storage.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketdroid_gui/models.dart';
+import 'package:pocketdroid_gui/pocketdroid_cli.dart';
+import 'package:pocketdroid_gui/prefs.dart';
+
+ProcessResult result(String stdout, [int exitCode = 0, String stderr = '']) {
+  return ProcessResult(0, exitCode, stdout, stderr);
+}
+
+void main() {
+  group('PocketdroidCli', () {
+    test('lists instances from JSON', () async {
+      late List<String> command;
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          command = [exe, ...args];
+          return result(
+            jsonEncode({
+              'ok': true,
+              'instances': [
+                {
+                  'id': 'id1',
+                  'name': 'Work',
+                  'version': 'lineage-24.0',
+                  'arch': 'x86_64',
+                  'cpus': 2,
+                  'ram_mb': 3072,
+                  'storage_gb': 16,
+                  'gpu_mode': 'auto',
+                  'language': 'de-DE',
+                  'theme': 'light',
+                  'timezone': 'Europe/Berlin',
+                  'pre_setup_done': true,
+                  'running': true,
+                  'paused': false,
+                  'adb_port': 5555,
+                  'headless': true,
+                  'accel': 'whpx',
+                },
+              ],
+            }),
+          );
+        },
+      );
+      final list = await cli.listInstances();
+      expect(command, ['pd', 'list', '--json']);
+      expect(list, hasLength(1));
+      expect(list.first.name, 'Work');
+      expect(list.first.isRunning, isTrue);
+      expect(list.first.adbPort, 5555);
+      expect(list.first.accel, 'whpx');
+    });
+
+    test('create passes all options and skip flag', () async {
+      late List<String> command;
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          command = [exe, ...args];
+          return result(
+            jsonEncode({
+              'ok': true,
+              'instance': {
+                'id': 'id1',
+                'name': 'Test',
+                'version': 'lineage-24.0',
+                'arch': 'x86_64',
+                'pre_setup_done': false,
+              },
+              'setup': null,
+            }),
+          );
+        },
+      );
+      final created = await cli.create(
+        const CreateOptions(
+          name: 'Test',
+          versionId: 'lineage-24.0',
+          language: 'de-DE',
+          theme: 'light',
+          timezone: 'Europe/Berlin',
+          arch: 'x86_64',
+          cpus: 4,
+          ramMb: 4096,
+          storageGb: 32,
+          gpuMode: 'software',
+          noSetup: true,
+        ),
+      );
+      expect(command, [
+        'pd',
+        'create',
+        'Test',
+        '--version',
+        'lineage-24.0',
+        '--language',
+        'de-DE',
+        '--theme',
+        'light',
+        '--timezone',
+        'Europe/Berlin',
+        '--arch',
+        'x86_64',
+        '--cpus',
+        '4',
+        '--ram',
+        '4096',
+        '--storage',
+        '32',
+        '--gpu',
+        'software',
+        '--no-setup',
+        '--json',
+      ]);
+      expect(created.setup, isNull);
+      expect(created.instance.preSetupDone, isFalse);
+    });
+
+    test('create parses setup result', () async {
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async => result(
+          jsonEncode({
+            'ok': true,
+            'instance': {'id': 'id1', 'name': 'Test', 'pre_setup_done': true},
+            'setup': {
+              'done': true,
+              'message': 'Test is ready. USB debugging is on and this PC is allowed.',
+            },
+          }),
+        ),
+      );
+      final created = await cli.create(
+        const CreateOptions(
+          name: 'Test',
+          versionId: 'lineage-24.0',
+          language: 'en-US',
+          theme: 'dark',
+          timezone: 'UTC',
+        ),
+      );
+      expect(created.setup?.done, isTrue);
+      expect(created.setup?.message, contains('USB debugging is on'));
+    });
+
+    test('maps CLI error JSON to PocketdroidException', () async {
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async => result(
+          jsonEncode({
+            'ok': false,
+            'error': {
+              'code': 'already_exists',
+              'message': 'An Android named "Work" already exists.',
+              'fix': 'Choose another name.',
+            },
+          }),
+          1,
+        ),
+      );
+      expect(
+        () => cli.create(
+          const CreateOptions(
+            name: 'Work',
+            versionId: 'lineage-24.0',
+            language: 'en-US',
+            theme: 'dark',
+            timezone: 'UTC',
+          ),
+        ),
+        throwsA(
+          isA<PocketdroidException>()
+              .having((e) => e.message, 'message', contains('already exists'))
+              .having((e) => e.fix, 'fix', 'Choose another name.'),
+        ),
+      );
+    });
+
+    test('doctor accepts ok:false with checks and non-zero exit', () async {
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async => result(
+          jsonEncode({
+            'ok': false,
+            'ready': false,
+            'checks': [
+              {
+                'id': 'qemu',
+                'title': 'Virtual machine engine (QEMU)',
+                'ok': false,
+                'detail': 'QEMU is not installed.',
+                'fix': 'Install QEMU.',
+                'fatal': true,
+              },
+            ],
+          }),
+          1,
+        ),
+      );
+      final report = await cli.doctor();
+      expect(report.ready, isFalse);
+      expect(report.checks.single.title, contains('QEMU'));
+      expect(report.checks.single.fix, 'Install QEMU.');
+    });
+
+    test('delete always uses --force', () async {
+      late List<String> command;
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          command = [exe, ...args];
+          return result(jsonEncode({'ok': true, 'deleted': 'Work'}));
+        },
+      );
+      await cli.delete('Work');
+      expect(command, ['pd', 'delete', 'Work', '--force', '--json']);
+    });
+
+    test('start headless adds --headless', () async {
+      late List<String> command;
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          command = [exe, ...args];
+          return result(
+            jsonEncode({
+              'ok': true,
+              'instance': {'id': 'id1', 'name': 'Work', 'running': true},
+            }),
+          );
+        },
+      );
+      final started = await cli.start('Work', headless: true);
+      expect(command, ['pd', 'start', 'Work', '--headless', '--json']);
+      expect(started.isRunning, isTrue);
+    });
+
+    test('unreadable output gives a plain error', () async {
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async => result('not json', 0),
+      );
+      expect(
+        cli.listInstances,
+        throwsA(isA<PocketdroidException>()),
+      );
+    });
+  });
+
+  group('AppPrefsStore', () {
+    test('saves and loads preferences', () async {
+      final dir = await Directory.systemTemp.createTemp('pd_prefs_');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = AppPrefsStore(File('${dir.path}/gui_prefs.json'));
+      expect((await store.load()).simpleMode, isTrue);
+      await store.save(
+        const AppPrefs(
+          theme: AppThemeChoice.dark,
+          simpleMode: false,
+          largeText: true,
+        ),
+      );
+      final loaded = await store.load();
+      expect(loaded.theme, AppThemeChoice.dark);
+      expect(loaded.simpleMode, isFalse);
+      expect(loaded.largeText, isTrue);
+    });
+
+    test('broken file falls back to defaults', () async {
+      final dir = await Directory.systemTemp.createTemp('pd_prefs_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/gui_prefs.json');
+      await file.writeAsString('{broken');
+      final loaded = await AppPrefsStore(file).load();
+      expect(loaded.theme, AppThemeChoice.system);
+      expect(loaded.simpleMode, isTrue);
+    });
+  });
+}

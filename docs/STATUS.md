@@ -248,9 +248,43 @@ Work in this phase:
 - On Windows the default time zone is `UTC` unless `--timezone` or the prompt value is given (the host time
   zone is only read on Unix via `TZ` or `/etc/localtime`).
 
+## Phase 3 — Flutter desktop GUI (initial shell, done 2026-12-17)
+
+Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Flutter 3.50.2 deprecates
+`package:flutter/material.dart`):
+- App shell: responsive navigation rail (bottom bar on narrow windows), Instances, Check PC, Settings and Help
+  pages; dark/light/system theme, Simple mode, large text (1.25x) and a data folder field in Settings.
+- Instances page: empty state, instance cards with state/Android info, Start (window or background), Stop, Pause,
+  Resume, Finish setup, Rename, Copy and Delete (with confirm). New Android wizard: name, LineageOS version
+  picker, dark/light look, language, time zone, automatic setup toggle; advanced CPU/RAM/storage/architecture/GPU
+  fields are hidden in Simple mode; progress and result views.
+- Check PC page: doctor checks with status icons, fix steps and version info. Help page.
+- Backend: `PocketdroidCli` runs `pocketdroid --json` as a subprocess, so the GUI shares the Rust core (D-029;
+  flutter_rust_bridge remains planned). The CLI is found via `POCKETDROID_CLI`, next to the app, or on PATH.
+- Desktop runners for Windows, Linux and macOS: app name `Pocketdroid`, window titles and metadata/icons. The
+  Windows window fits the desktop work area in logical pixels (max 1240x820, centered); the Linux window is
+  1180x760.
+- Tests on the ROG: `flutter analyze --no-pub` found no issues; `flutter test --no-pub` passed 17 unit/widget
+  tests; `flutter test --no-pub test/real_cli_test.dart` with `POCKETDROID_TEST_CLI` set passed 2 tests against
+  the release CLI (read commands and plain error mapping). `flutter build windows --release` passed.
+- Visual check on the ROG (Windows 11 desktop session): the release app opened in a normal centered window with
+  the dark Instances page, left rail, one New Android button and the refresh icon; no overflow or stale pixels.
+  A double `ShowWindow` workaround was tried and removed again: a Task Scheduler launch with maximized startup
+  info left part of the old maximized frame behind, while the standard single `ShowWindow(SW_SHOWNORMAL)` renders
+  correctly with a normal launch.
+
+### Known limits after Phase 3
+- No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
+- The full create/setup/start flow was not run end-to-end in the real GUI on a desktop; widget tests cover the
+  flows with a fake service, and the CLI adapter is tested against the real CLI for read commands and error
+  mapping.
+- Linux and macOS builds are not tested yet (DELL offline, no Mac). No installers yet.
+- GUI work in this phase is committed locally; the earlier documentation commit is the last pushed commit.
+
 ## Next
-- Start the Flutter GUI (Phase 3+ per the plan); its wizard can call the same `first_run_setup` and `setup`
-  backend calls.
+- The initial Flutter GUI shell is done. Stay on GUI bug fixes; do not start the next stage yet.
+- Later: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), installers, Linux
+  GUI test on the DELL, macOS build/test.
 - Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
   GPUs; D-028).
 - Test the automatic pre-setup on other LineageOS images (arm64, 23.2 on Windows) and screen sizes when needed.

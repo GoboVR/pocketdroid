@@ -297,3 +297,13 @@ desktop screenshot).
 - **Later options:** QEMU with ANGLE/EGL or a different Windows display backend (for example GTK or
   egl-headless), or bundling software OpenGL (Mesa llvmpipe) with QEMU. Needs testing on Intel and NVIDIA too.
   GPU acceleration is not required for the VM to work.
+
+## D-029 — Flutter GUI uses the `pocketdroid --json` CLI adapter for now (FRB deferred)
+**2026-12-17 (Phase 3).** The initial Flutter GUI (`gui/`) calls the `pocketdroid` CLI with global `--json`
+through a small subprocess adapter (`PocketdroidCli`, `POCKETDROID_CLI` or the binary next to the app/PATH)
+instead of `flutter_rust_bridge`. **Why:** the CLI already exposes the shared Rust core, so the GUI and CLI
+behave the same without adding FRB/Cargokit code generation to the first GUI build; it keeps the service layer
+replaceable later. **Consequences:** the GUI needs the `pocketdroid` binary next to it; there are no live event
+streams yet and each action starts a CLI process; callers see JSON output and exit codes only. FRB remains the
+planned long-term bridge (D-011). The GUI also depends on the standalone `material_ui` 1.x package because
+Flutter 3.50.2 deprecates `package:flutter/material.dart`.

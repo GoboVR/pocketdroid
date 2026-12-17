@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Data models for the data returned by `pocketdroid --json`.
+
+class PocketdroidException implements Exception {
+  PocketdroidException(this.message, {this.code, this.fix});
+
+  final String message;
+  final String? code;
+  final String? fix;
+
+  @override
+  String toString() => message;
+}
+
+class LineageVersion {
+  const LineageVersion({
+    required this.id,
+    required this.lineage,
+    required this.android,
+    required this.arch,
+    required this.label,
+    required this.recommended,
+    required this.notes,
+    required this.sizeMb,
+    required this.source,
+    required this.license,
+  });
+
+  final String id;
+  final String lineage;
+  final String android;
+  final String arch;
+  final String label;
+  final bool recommended;
+  final List<String> notes;
+  final int sizeMb;
+  final String source;
+  final String license;
+
+  factory LineageVersion.fromJson(Map<String, dynamic> json) {
+    return LineageVersion(
+      id: json['id'] as String? ?? '',
+      lineage: json['lineage'] as String? ?? '',
+      android: json['android'] as String? ?? '',
+      arch: json['arch'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+      recommended: json['recommended'] as bool? ?? false,
+      notes: (json['notes'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(growable: false),
+      sizeMb: (json['size_mb'] as num?)?.toInt() ?? 0,
+      source: json['source'] as String? ?? '',
+      license: json['license'] as String? ?? '',
+    );
+  }
+}
+
+class HostCheck {
+  const HostCheck({
+    required this.id,
+    required this.title,
+    required this.ok,
+    required this.detail,
+    required this.fix,
+    required this.fatal,
+  });
+
+  final String id;
+  final String title;
+  final bool ok;
+  final String detail;
+  final String? fix;
+  final bool fatal;
+
+  factory HostCheck.fromJson(Map<String, dynamic> json) {
+    return HostCheck(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      ok: json['ok'] as bool? ?? false,
+      detail: json['detail'] as String? ?? '',
+      fix: json['fix'] as String?,
+      fatal: json['fatal'] as bool? ?? false,
+    );
+  }
+}
+
+class DoctorReport {
+  const DoctorReport({required this.ready, required this.checks});
+
+  final bool ready;
+  final List<HostCheck> checks;
+
+  factory DoctorReport.fromJson(Map<String, dynamic> json) {
+    return DoctorReport(
+      ready: json['ready'] as bool? ?? json['ok'] as bool? ?? false,
+      checks: (json['checks'] as List<dynamic>? ?? const [])
+          .map((e) => HostCheck.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false),
+    );
+  }
+}
+
+class AndroidState {
+  const AndroidState({
+    required this.adbConnected,
+    required this.adbUnauthorized,
+    required this.bootCompleted,
+    required this.setupRequired,
+    required this.androidVersion,
+  });
+
+  final bool adbConnected;
+  final bool adbUnauthorized;
+  final bool bootCompleted;
+  final bool setupRequired;
+  final String androidVersion;
+
+  static const AndroidState unknown = AndroidState(
+    adbConnected: false,
+    adbUnauthorized: false,
+    bootCompleted: false,
+    setupRequired: false,
+    androidVersion: '',
+  );
+
+  factory AndroidState.fromJson(Map<String, dynamic> json) {
+    return AndroidState(
+      adbConnected: json['adb_connected'] as bool? ?? false,
+      adbUnauthorized: json['adb_unauthorized'] as bool? ?? false,
+      bootCompleted: json['boot_completed'] as bool? ?? false,
+      setupRequired: json['setup_required'] as bool? ?? false,
+      androidVersion: json['android_version'] as String? ?? '',
+    );
+  }
+}
+
+class InstanceInfo {
+  const InstanceInfo({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.arch,
+    required this.cpus,
+    required this.ramMb,
+    required this.storageGb,
+    required this.gpuMode,
+    required this.language,
+    required this.theme,
+    required this.timezone,
+    required this.preSetupDone,
+    required this.running,
+    required this.paused,
+    required this.pid,
+    required this.adbPort,
+    required this.headless,
+    required this.accel,
+  });
+
+  final String id;
+  final String name;
+  final String version;
+  final String arch;
+  final int cpus;
+  final int ramMb;
+  final int storageGb;
+  final String gpuMode;
+  final String language;
+  final String theme;
+  final String timezone;
+  final bool preSetupDone;
+  final bool running;
+  final bool paused;
+  final int? pid;
+  final int? adbPort;
+  final bool? headless;
+  final String? accel;
+
+  bool get isRunning => running;
+  bool get isPaused => running && paused;
+  bool get isStopped => !running;
+  bool get isHeadless => headless == true;
+
+  factory InstanceInfo.fromJson(Map<String, dynamic> json) {
+    return InstanceInfo(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      version: json['version'] as String? ?? '',
+      arch: json['arch'] as String? ?? '',
+      cpus: (json['cpus'] as num?)?.toInt() ?? 0,
+      ramMb: (json['ram_mb'] as num?)?.toInt() ?? 0,
+      storageGb: (json['storage_gb'] as num?)?.toInt() ?? 0,
+      gpuMode: json['gpu_mode'] as String? ?? 'auto',
+      language: json['language'] as String? ?? '',
+      theme: json['theme'] as String? ?? '',
+      timezone: json['timezone'] as String? ?? '',
+      preSetupDone: json['pre_setup_done'] as bool? ?? false,
+      running: json['running'] as bool? ?? false,
+      paused: json['paused'] as bool? ?? false,
+      pid: (json['pid'] as num?)?.toInt(),
+      adbPort: (json['adb_port'] as num?)?.toInt(),
+      headless: json['headless'] as bool?,
+      accel: json['accel'] as String?,
+    );
+  }
+}
+
+class InstanceStatus {
+  const InstanceStatus({required this.instance, this.android});
+
+  final InstanceInfo instance;
+  final AndroidState? android;
+
+  factory InstanceStatus.fromJson(Map<String, dynamic> json) {
+    final instanceJson = json['instance'];
+    final androidJson = json['android'];
+    return InstanceStatus(
+      instance: InstanceInfo.fromJson(instanceJson as Map<String, dynamic>),
+      android: androidJson is Map<String, dynamic>
+          ? AndroidState.fromJson(androidJson)
+          : null,
+    );
+  }
+}
+
+class SetupOutcome {
+  const SetupOutcome({required this.done, required this.message});
+
+  final bool done;
+  final String message;
+
+  factory SetupOutcome.fromJson(Map<String, dynamic> json) {
+    return SetupOutcome(
+      done: json['done'] as bool? ?? false,
+      message: json['message'] as String? ?? '',
+    );
+  }
+}
+
+class CreateResult {
+  const CreateResult({required this.instance, this.setup});
+
+  final InstanceInfo instance;
+  final SetupOutcome? setup;
+
+  factory CreateResult.fromJson(Map<String, dynamic> json) {
+    final instanceJson = json['instance'];
+    final setupJson = json['setup'];
+    return CreateResult(
+      instance: InstanceInfo.fromJson(instanceJson as Map<String, dynamic>),
+      setup: setupJson is Map<String, dynamic>
+          ? SetupOutcome.fromJson(setupJson)
+          : null,
+    );
+  }
+}
+
+class PocketdroidInfo {
+  const PocketdroidInfo({
+    required this.version,
+    required this.dataDir,
+    required this.configDir,
+    required this.instancesDir,
+    required this.cacheDir,
+    required this.logsDir,
+    required this.backend,
+  });
+
+  final String version;
+  final String dataDir;
+  final String configDir;
+  final String instancesDir;
+  final String cacheDir;
+  final String logsDir;
+  final String backend;
+
+  factory PocketdroidInfo.fromJson(Map<String, dynamic> json) {
+    return PocketdroidInfo(
+      version: json['version'] as String? ?? '',
+      dataDir: json['data_dir'] as String? ?? '',
+      configDir: json['config_dir'] as String? ?? '',
+      instancesDir: json['instances_dir'] as String? ?? '',
+      cacheDir: json['cache_dir'] as String? ?? '',
+      logsDir: json['logs_dir'] as String? ?? '',
+      backend: json['backend'] as String? ?? '',
+    );
+  }
+}
+
+class CreateOptions {
+  const CreateOptions({
+    required this.name,
+    required this.versionId,
+    required this.language,
+    required this.theme,
+    required this.timezone,
+    this.arch,
+    this.cpus,
+    this.ramMb,
+    this.storageGb,
+    this.gpuMode,
+    this.noSetup = false,
+  });
+
+  final String name;
+  final String versionId;
+  final String language;
+  final String theme;
+  final String timezone;
+  final String? arch;
+  final int? cpus;
+  final int? ramMb;
+  final int? storageGb;
+  final String? gpuMode;
+  final bool noSetup;
+}

@@ -1,8 +1,8 @@
 # Pocketdroid architecture
 
-Status: updated 2026-12-17 — Phase 1 (core, QEMU backend, CLI) is built and tested on Linux; Phases 2–7 are
-still plans (see `docs/STATUS.md`). Details marked **(prototype)** must be proven on the ROG / DELL before we
-depend on them.
+Status: updated 2026-12-17 — Phase 1 (core, QEMU backend, CLI), Phase 2 (Windows/WHPX), the creation-time
+pre-setup and the initial Flutter GUI shell (`gui/`) are built (see `docs/STATUS.md`). Remaining phases are still
+plans. Details marked **(prototype)** must be proven on the ROG / DELL before we depend on them.
 
 First-run note (D-024, D-026): the LineageOS image is a user build with ADB Trade-In Mode before the welcome
 screen is finished, and adb is switched off after setup until USB debugging is enabled. The planned pre-setup
@@ -38,6 +38,9 @@ PC's adb key during instance creation, so the user never has to touch the Androi
 ```
 
 One shared Rust core. The GUI and CLI call the same functions, so they behave the same.
+
+Current GUI adapter (D-029): `gui/` calls `pocketdroid --json` as a subprocess for now; `flutter_rust_bridge`
+remains the planned long-term bridge. The GUI also uses the standalone `material_ui` 1.x package on Flutter 3.50.
 
 There is **one backend** now: the QEMU virtual-machine backend. The `Backend` trait stays, so another backend can
 be added later, but nothing else is planned.

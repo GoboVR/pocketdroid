@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Widget tests for the main screens.
+
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketdroid_gui/main.dart';
+import 'package:pocketdroid_gui/models.dart';
+import 'package:pocketdroid_gui/pocketdroid_cli.dart';
+import 'package:pocketdroid_gui/prefs.dart';
+
+class FakeService implements PocketdroidService {
+  FakeService() {
+    infoValue = const PocketdroidInfo(
+      version: '0.1.0',
+      dataDir: '/data/pocketdroid',
+      configDir: '/data/pocketdroid',
+      instancesDir: '/data/pocketdroid/instances',
+      cacheDir: '/data/pocketdroid/cache',
+      logsDir: '/data/pocketdroid/logs',
+      backend: 'qemu',
+    );
+    versionsValue = const [
+      LineageVersion(
+        id: 'lineage-24.0',
+        lineage: '24.0',
+        android: '17',
+        arch: 'x86_64',
+        label: 'LineageOS 24.0',
+        recommended: true,
+        notes: ['Newest version'],
+        sizeMb: 1200,
+        source: 'test',
+        license: 'GPL-3.0',
+      ),
+      LineageVersion(
+        id: 'lineage-23.2',
+        lineage: '23.2',
+        android: '16',
+        arch: 'x86_64',
+        label: 'LineageOS 23.2',
+        recommended: false,
+        notes: [],
+        sizeMb: 1100,
+        source: 'test',
+        license: 'GPL-3.0',
+      ),
+    ];
+    doctorValue = const DoctorReport(
+      ready: true,
+      checks: [
+        HostCheck(
+          id: 'qemu',
+          title: 'Virtual machine engine (QEMU)',
+          ok: true,
+          detail: 'QEMU is installed.',
+          fix: null,
+          fatal: true,
+        ),
+      ],
+    );
+  }
+
+  late PocketdroidInfo infoValue;
+  late List<LineageVersion> versionsValue;
+  late DoctorReport doctorValue;
+  List<InstanceInfo> instancesValue = [];
+  CreateOptions? lastCreate;
+  String? lastSetup;
+  String? lastDeleted;
+  SetupOutcome setupResult = const SetupOutcome(
+    done: true,
+    message: 'USB debugging is on and this PC is allowed.',
+  );
+
+  @override
+  Future<PocketdroidInfo> info() async => infoValue;
+
+  @override
+  Future<List<LineageVersion>> versions() async => versionsValue;
+
+  @override
+  Future<DoctorReport> doctor() async => doctorValue;
+
+  @override
+  Future<List<InstanceInfo>> listInstances() async =>
+      List.of(instancesValue);
+
+  @override
+  Future<InstanceStatus> status(String name) async {
+    final i = instancesValue.firstWhere((e) => e.name == name);
+    return InstanceStatus(
+      instance: i,
+      android: AndroidState.unknown,
+    );
+  }
+
+  @override
+  Future<CreateResult> create(CreateOptions options) async {
+    lastCreate = options;
+    final instance = InstanceInfo(
+      id: 'new-id',
+      name: options.name,
+      version: options.versionId,
+      arch: options.arch ?? 'x86_64',
+      cpus: options.cpus ?? 2,
+      ramMb: options.ramMb ?? 3072,
+      storageGb: options.storageGb ?? 16,
+      gpuMode: options.gpuMode ?? 'auto',
+      language: options.language,
+      theme: options.theme,
+      timezone: options.timezone,
+      preSetupDone: !options.noSetup,
+      running: false,
+      paused: false,
+      pid: null,
+      adbPort: null,
+      headless: null,
+      accel: null,
+    );
+    instancesValue = [...instancesValue, instance];
+    return CreateResult(
+      instance: instance,
+      setup: options.noSetup
+          ? null
+          : const SetupOutcome(
+              done: true,
+              message: 'USB debugging is on and this PC is allowed.',
+            ),
+    );
+  }
+
+  @override
+  Future<SetupOutcome> setup(String name) async {
+    lastSetup = name;
+    return setupResult;
+  }
+
+  @override
+  Future<InstanceInfo> start(String name, {bool headless = false}) async {
+    return _update(name, (i) => _copy(i, running: true, headless: headless));
+  }
+
+  @override
+  Future<void> stop(String name) async {
+    _update(name, (i) => _copy(i, running: false, paused: false));
+  }
+
+  @override
+  Future<void> pause(String name) async {
+    _update(name, (i) => _copy(i, running: true, paused: true));
+  }
+
+  @override
+  Future<void> resume(String name) async {
+    _update(name, (i) => _copy(i, running: true, paused: false));
+  }
+
+  @override
+  Future<void> delete(String name) async {
+    lastDeleted = name;
+    instancesValue = instancesValue.where((i) => i.name != name).toList();
+  }
+
+  @override
+  Future<InstanceInfo> clone(String name, String newName) async {
+    final original = instancesValue.firstWhere((i) => i.name == name);
+    final copy = _copy(original, name: newName, id: 'copy-id');
+    instancesValue = [...instancesValue, copy];
+    return copy;
+  }
+
+  @override
+  Future<InstanceInfo> rename(String name, String newName) async {
+    return _update(name, (i) => _copy(i, name: newName));
+  }
+
+  InstanceInfo _update(
+    String name,
+    InstanceInfo Function(InstanceInfo) change,
+  ) {
+    late InstanceInfo updated;
+    instancesValue = instancesValue.map((i) {
+      if (i.name != name) return i;
+      updated = change(i);
+      return updated;
+    }).toList();
+    return updated;
+  }
+}
+
+InstanceInfo makeInstance({
+  String name = 'Work',
+  bool running = false,
+  bool paused = false,
+  bool preSetupDone = true,
+}) {
+  return InstanceInfo(
+    id: 'id-$name',
+    name: name,
+    version: 'lineage-24.0',
+    arch: 'x86_64',
+    cpus: 2,
+    ramMb: 3072,
+    storageGb: 16,
+    gpuMode: 'auto',
+    language: 'de-DE',
+    theme: 'light',
+    timezone: 'Europe/Berlin',
+    preSetupDone: preSetupDone,
+    running: running,
+    paused: paused,
+    pid: running ? 123 : null,
+    adbPort: running ? 5555 : null,
+    headless: running ? false : null,
+    accel: running ? 'whpx' : null,
+  );
+}
+
+InstanceInfo _copy(
+  InstanceInfo i, {
+  String? id,
+  String? name,
+  bool? running,
+  bool? paused,
+  bool? headless,
+}) {
+  return InstanceInfo(
+    id: id ?? i.id,
+    name: name ?? i.name,
+    version: i.version,
+    arch: i.arch,
+    cpus: i.cpus,
+    ramMb: i.ramMb,
+    storageGb: i.storageGb,
+    gpuMode: i.gpuMode,
+    language: i.language,
+    theme: i.theme,
+    timezone: i.timezone,
+    preSetupDone: i.preSetupDone,
+    running: running ?? i.running,
+    paused: paused ?? i.paused,
+    pid: i.pid,
+    adbPort: i.adbPort,
+    headless: headless ?? i.headless,
+    accel: i.accel,
+  );
+}
+
+AppPrefsStore tempStore() {
+  final dir = Directory.systemTemp.createTempSync('pd_gui_test_');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  return AppPrefsStore(File('${dir.path}/prefs.json'));
+}
+
+Future<void> pumpApp(
+  WidgetTester tester,
+  FakeService service, {
+  AppPrefsStore? store,
+}) async {
+  final s = store ?? tempStore();
+  await tester.pumpWidget(
+    PocketdroidApp(service: service, prefsStore: s),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('empty state opens the wizard and creates an Android', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    await pumpApp(tester, service);
+
+    expect(find.text('No Android yet'), findsOneWidget);
+    await tester.tap(find.text('Create my first Android'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New Android'), findsOneWidget);
+    expect(find.textContaining('LineageOS 24.0'), findsWidgets);
+
+    await tester.enterText(find.byKey(const Key('create-name')), 'Play');
+    await tester.enterText(
+      find.byKey(const Key('create-language')),
+      'fr-FR',
+    );
+    await tester.enterText(
+      find.byKey(const Key('create-timezone')),
+      'Europe/Paris',
+    );
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const Key('create-submit'));
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(service.lastCreate, isNotNull);
+    expect(service.lastCreate!.name, 'Play');
+    expect(service.lastCreate!.versionId, 'lineage-24.0');
+    expect(service.lastCreate!.language, 'fr-FR');
+    expect(service.lastCreate!.timezone, 'Europe/Paris');
+    expect(service.lastCreate!.theme, 'light');
+    expect(service.lastCreate!.noSetup, isFalse);
+    expect(find.text('"Play" is ready.'), findsOneWidget);
+
+    await tester.tap(find.text('Back to My Androids'));
+    await tester.pumpAndSettle();
+    expect(find.text('Play'), findsOneWidget);
+  });
+
+  testWidgets('wizard shows advanced options only when simple mode is off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    final store = tempStore();
+    await store.save(
+      const AppPrefs(simpleMode: false, theme: AppThemeChoice.system),
+    );
+    await pumpApp(tester, service, store: store);
+    await tester.tap(find.text('Create my first Android'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('create-cpus')), findsOneWidget);
+    expect(find.byKey(const Key('create-ram')), findsOneWidget);
+    expect(find.byKey(const Key('create-gpu')), findsOneWidget);
+    expect(find.text('More options'), findsOneWidget);
+  });
+
+  testWidgets('instance card actions start, pause, resume and stop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance()];
+    await pumpApp(tester, service);
+
+    expect(find.text('Work'), findsOneWidget);
+    expect(find.text('Stopped'), findsOneWidget);
+    expect(find.text('Setup done'), findsOneWidget);
+
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.text('Running'), findsOneWidget);
+    expect(find.text('Stop'), findsOneWidget);
+
+    await tester.tap(find.text('Pause'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paused'), findsOneWidget);
+    expect(find.text('Resume'), findsOneWidget);
+
+    await tester.tap(find.text('Resume'));
+    await tester.pumpAndSettle();
+    expect(find.text('Running'), findsOneWidget);
+
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stopped'), findsOneWidget);
+  });
+
+  testWidgets('delete asks first and then deletes', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance()];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delete "Work"?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(service.lastDeleted, isNull);
+
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(service.lastDeleted, 'Work');
+    expect(find.text('No Android yet'), findsOneWidget);
+  });
+
+  testWidgets('finish setup button runs setup for an unfinished instance', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [
+      makeInstance(preSetupDone: false),
+    ];
+    await pumpApp(tester, service);
+
+    expect(find.text('Setup needed'), findsOneWidget);
+    await tester.tap(find.text('Finish setup'));
+    await tester.pumpAndSettle();
+    expect(service.lastSetup, 'Work');
+  });
+
+  testWidgets('check PC page shows checks and fix steps', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.doctorValue = const DoctorReport(
+      ready: false,
+      checks: [
+        HostCheck(
+          id: 'accel',
+          title: 'Hardware acceleration',
+          ok: false,
+          detail: 'WHPX is off.',
+          fix: 'Turn on Windows Hypervisor Platform.',
+          fatal: false,
+        ),
+      ],
+    );
+    await pumpApp(tester, service);
+
+    expect(find.textContaining('needs attention'), findsOneWidget);
+    await tester.tap(find.text('Check PC').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Hardware acceleration'), findsOneWidget);
+    expect(find.text('WHPX is off.'), findsOneWidget);
+    expect(
+      find.text('Turn on Windows Hypervisor Platform.'),
+      findsOneWidget,
+    );
+    expect(find.text('WARN'), findsOneWidget);
+  });
+
+  testWidgets('settings toggle simple mode and large text; help is shown', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    final store = tempStore();
+    await pumpApp(tester, service, store: store);
+
+    await tester.tap(find.text('Settings').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Simple mode'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('settings-simple-mode')));
+    await tester.pumpAndSettle();
+    expect((await store.load()).simpleMode, isFalse);
+
+    await tester.tap(find.byKey(const Key('settings-large-text')));
+    await tester.pumpAndSettle();
+    expect((await store.load()).largeText, isTrue);
+
+    await tester.tap(find.text('Help').first);
+    await tester.pumpAndSettle();
+    expect(find.text('What is Pocketdroid?'), findsOneWidget);
+    expect(find.text('First setup'), findsOneWidget);
+  });
+}

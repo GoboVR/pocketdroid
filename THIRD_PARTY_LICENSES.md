@@ -18,6 +18,7 @@ architecture plans to use; nothing is bundled yet).
 | Rust crates | Core, CLI, daemon | Various (MIT/Apache-2.0 etc.) | cargo | Listed with `cargo-about` in Phase 1 |
 | flutter_rust_bridge | Flutter ↔ Rust bridge | MIT | cargo/pub | |
 | Flutter / Dart | GUI framework | BSD-3-Clause | SDK | |
+| material_ui (standalone Flutter Material widgets) | GUI widgets on Flutter 3.50+ | BSD-3-Clause | flutter pub (`material_ui` ^1.1.0, resolved 1.14.0) | Used because Flutter 3.50.2 deprecates `package:flutter/material.dart` |
 | Inno Setup | Windows installer | Inno Setup License | Build tool only | Not shipped as a component |
 | dmgbuild | macOS dmg tool | MIT | Build tool only | Not shipped as a component |
 | Noto Sans font (if needed for large text / i18n) | GUI font | OFL-1.1 | Bundled TBD | Only if used |

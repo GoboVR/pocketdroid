@@ -19,9 +19,10 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 link and use without a terminal.
 
 > **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend), Phase 2 (Windows QEMU/WHPX backend, window
-> mode) and the creation-time pre-setup (D-026) are done.** Tested on Linux (KVM, Phase 1) and on a Windows 11
-> handheld (WHPX). The GUI, macOS, installers, add-ons and the companion app come in later phases. See
-> [docs/STATUS.md](docs/STATUS.md) for what works now.
+> mode), the creation-time pre-setup (D-026) and the initial Flutter desktop GUI shell (Phase 3) are done.**
+> Tested on Linux (KVM, Phase 1) and on a Windows 11 handheld (WHPX); the Windows GUI release was built and
+> launched on the ROG, while Linux and macOS GUI builds are not tested yet. Apps, add-ons, tray, notifications,
+> installers and the companion app come in later phases. See [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## First run
 
@@ -71,6 +72,32 @@ update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
   while this prompt is open, answer the prompt first.
 - `--gpu hardware` is experimental: on some Windows GPU drivers (seen with AMD) it crashes QEMU. The default
   `auto` (software graphics inside Android) works and is the recommended choice. See D-028.
+
+## Desktop app (GUI)
+
+The Flutter desktop app lives in `gui/`. It uses the same `pocketdroid` CLI through `--json` (D-029), so keep
+the `pocketdroid` binary next to the app or set `POCKETDROID_CLI`.
+
+The first GUI shell:
+- Lists Android instances and creates one with a wizard (name, LineageOS version, language, dark/light look,
+  time zone, automatic setup). Simple mode hides CPU, RAM, storage, architecture and GPU choices.
+- Starts (window or background), stops, pauses and resumes instances; renames, copies or deletes them (with a
+  confirm prompt); finishes setup for an unfinished instance.
+- **Check PC** shows doctor checks with fix steps. **Settings** has theme, simple mode, large text and the data
+  folder. **Help** explains the first run and the limits.
+
+Build and test (needs Flutter 3.50+):
+
+```
+cd gui
+flutter pub get
+flutter analyze
+flutter test
+flutter build windows --release
+```
+
+Linux (`flutter build linux`) and macOS (`flutter build macos`) are generated but not tested yet. Apps, add-ons,
+tray, notifications and installers are not in this shell yet.
 
 ## Plan in one minute
 
