@@ -149,7 +149,7 @@ Work in this phase:
 - Screen checks are pinned to the tested LineageOS 1280x800 layouts: 24.0 (`wide`, teal accent) and 23.2
   (`classic`, gold accent). Optional debug aids: `POCKETDROID_SETUP_DEBUG=1` logs the recognized screens;
   `POCKETDROID_SETUP_SHOTS=<dir>` saves each captured screen as a PPM file.
-- Unit tests: 27 pass locally (`cargo test --workspace`: 12 core + 15 backend-vm).
+- Unit tests: 29 pass locally (`cargo test --workspace`: 12 core + 17 backend-vm).
 
 ### End-to-end test on the ROG (Windows 11, WHPX, QEMU 11.1.0, LineageOS 24.0 x86_64)
 - `create --cpus 4 --ram 3072 --language de-DE --theme light --timezone Europe/Berlin SetupTest7`: the
@@ -187,8 +187,11 @@ Work in this phase:
   inside `create` (`DellAuto232 is ready. USB debugging is on and this PC is allowed.`), `status` showed
   `Setup: done`. Fresh start values were the same as 24.0 (`de-DE`, `Europe/Berlin`, `Night mode: no`, flags
   1/1, uid 2000). Stopped again.
-- An earlier 23.2 run with `create --no-setup` then `pocketdroid setup` stayed on an Unknown screen after the
-  first failed attempt; a fresh `create` is the reliable full test for now (see Known limits).
+- Reused 23.2 instance (`pre_setup_done=false`, stopped at the lock screen): `pocketdroid setup` detected the
+  lock screen, swiped up, tapped Wait on the `System UI isn't responding` dialog, reached Home and finished
+  with `DellReuse232 is ready. USB debugging is on and this PC is allowed.`
+- After the review fixes, fresh `create` passed again for both 23.2 and 24.0. Reused 24.0 `setup` started with a
+  blank (display-off) screen, pressed the power key after 10 s, reached Home and finished.
 
 ### Found and fixed during the test
 - LineageOS 23.2 uses a centered classic wizard with gold accents and its own Settings layout. Added
@@ -204,6 +207,12 @@ Work in this phase:
   slow drags, which clamp at the bottom for both 24.0 (Developer options at y=526) and 23.2 (y=582).
 - 23.2 Settings: the first switch below the sticky "Use developer options" bar is USB debugging at a variable y
   (for example y=558); classic Settings finds it and accepts the adb Allow dialog.
+- `pocketdroid setup` on a reused 23.2 instance stayed on an Unknown screen until the 600 s timeout. The booted
+  lock screen (and a black frame when the display is off) did not match any wizard screen, and `wait_for_welcome`
+  accepted only Welcome or Home. Added a lock-screen classification (hidden status clock, date label, large
+  clock, unlock hint) for both layouts, a swipe up to unlock, a power-key wake after 10 s of a blank frame, and
+  Home/Settings/DevOptions as resumed states. Also moved the Settings left-pane scroll to slow drags and made
+  the Developer options retry reopen System before scrolling again, so a wrong tap can recover.
 - The first automatic run stopped at the Settings screen: the first-open "Swipe up slowly to show the Taskbar"
   hint made Settings look like the wizard's Protect screen, and mouse-wheel scrolling did not scroll. Fixed by
   recognizing Settings (black background + left-pane icon) before the wizard checks, closing the hint with a tap
@@ -224,8 +233,6 @@ Work in this phase:
   were tested. If the user finishes the welcome screen by hand in a non-English language *and* does not turn on
   USB debugging, the Settings icon position in that localized app drawer is not handled; turning on USB
   debugging by hand or running `setup` after it uses the adb fast path.
-- `pocketdroid setup` on a 23.2 instance after a failed automatic attempt stayed on an Unknown screen for more
-  than 8 minutes in one test. A fresh `create` worked. Retry on a reused 23.2 instance needs more work.
 - Interactive prompts (`Language ... [en-US]:`) were not tested in a real TTY; non-interactive defaults and
   explicit flags were tested.
 - On Windows the default time zone is `UTC` unless `--timezone` or the prompt value is given (the host time
@@ -237,4 +244,4 @@ Work in this phase:
 - Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
   GPUs; D-028).
 - Test the automatic pre-setup on other LineageOS images (arm64, 23.2 on Windows) and screen sizes when needed.
-- Check why `pocketdroid setup` can stay on an Unknown screen on a reused 23.2 instance.
+- Test the pre-setup and reused-instance retry on more images and screen sizes when needed.

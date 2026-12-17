@@ -125,6 +125,7 @@ pub enum ScreenKind {
     Navigation,
     Finishing,
     Home,
+    LockScreen,
     Settings,
     DevOptions,
     AllowDialog,
@@ -197,6 +198,29 @@ fn has_ui_colors(s: &Screen) -> bool {
     colored * 20 >= total
 }
 
+fn bright_count(s: &Screen, x1: u32, y1: u32, x2: u32, y2: u32) -> u32 {
+    let mut count = 0;
+    for y in (y1..=y2).step_by(2) {
+        for x in (x1..=x2).step_by(2) {
+            if bright(s.pixel(x, y)) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Android's swipe lock screen (no PIN): status bar hidden, date label at the top left,
+/// large clock on the left and the unlock hint at the bottom center. Home has the status
+/// bar clock at the top left and no large clock or unlock hint.
+fn is_lock_screen(s: &Screen) -> bool {
+    has_ui_colors(s)
+        && !has_bright_region(s, 20, 4, 90, 25)
+        && bright_count(s, 40, 70, 180, 110) >= 10
+        && bright_count(s, 200, 280, 440, 590) >= 200
+        && bright_count(s, 380, 736, 900, 766) >= 50
+}
+
 /// The classic Home screen has a yellow/gold wallpaper around the center; the kernel boot
 /// console is black with grey text and must not look like Home.
 fn gold_wallpaper(s: &Screen) -> bool {
@@ -255,6 +279,9 @@ pub fn toggle_at(s: &Screen, y: u32) -> Option<bool> {
 pub fn classify(s: &Screen) -> ScreenKind {
     if s.width != 1280 || s.height != 800 {
         return ScreenKind::Unknown;
+    }
+    if is_lock_screen(s) {
+        return ScreenKind::LockScreen;
     }
     let p = |x: u32, y: u32| s.pixel(x, y);
     let bg = p(100, 100);
@@ -327,6 +354,9 @@ pub fn classify(s: &Screen) -> ScreenKind {
 pub fn classify_classic(s: &Screen) -> ScreenKind {
     if s.width != 1280 || s.height != 800 || !has_ui_colors(s) {
         return ScreenKind::Unknown;
+    }
+    if is_lock_screen(s) {
+        return ScreenKind::LockScreen;
     }
     let p = |x: u32, y: u32| s.pixel(x, y);
     let bg = p(100, 100);
@@ -418,6 +448,8 @@ pub trait UiDriver {
     /// Move slowly without a fling, so the list moves by the same amount each time.
     fn slow_drag(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<()>;
     fn scroll(&mut self, x: u32, y: u32, ticks: i32) -> Result<()>;
+    /// Press and release one QEMU key by qcode name (for example `power`).
+    fn key(&mut self, qcode: &str) -> Result<()>;
     fn sleep_ms(&mut self, ms: u64);
 }
 
@@ -503,6 +535,10 @@ impl UiDriver for QmpUi {
         self.qmp.scroll_abs(x, y, self.width, self.height, ticks)
     }
 
+    fn key(&mut self, qcode: &str) -> Result<()> {
+        self.qmp.send_key(qcode)
+    }
+
     fn sleep_ms(&mut self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
@@ -512,6 +548,15 @@ fn debug_log(msg: &str) {
     if std::env::var_os("POCKETDROID_SETUP_DEBUG").is_some() {
         eprintln!("[setup] {msg}");
     }
+}
+
+fn scroll_pane_to_bottom(ui: &mut dyn UiDriver, x: u32) -> Result<()> {
+    for _ in 0..4 {
+        ui.slow_drag(x, 650, x, 350)?;
+        ui.sleep_ms(400);
+    }
+    ui.sleep_ms(600);
+    Ok(())
 }
 
 fn click_until_kind(
@@ -571,6 +616,12 @@ fn wait_for_kind(
     }
 }
 
+/// A completely black frame means the display is off (or still in early firmware boot).
+/// The kernel boot console has grey text and is not blank.
+fn is_blank_screen(s: &Screen) -> bool {
+    s.rgb.iter().all(|&v| v <= 8)
+}
+
 fn wait_for_welcome(
     ui: &mut dyn UiDriver,
     timeout: Duration,
@@ -580,6 +631,7 @@ fn wait_for_welcome(
     let start = Instant::now();
     let mut last_note = Instant::now();
     let mut last = ScreenKind::Unknown;
+    let mut blank_since: Option<Instant> = None;
     loop {
         let s = ui.capture()?;
         let k = classify_for(&s, layout);
@@ -587,10 +639,43 @@ fn wait_for_welcome(
             debug_log(&format!("boot screen: {k:?}"));
             last = k;
         }
+        if k == ScreenKind::Unknown && is_blank_screen(&s) {
+            let since = *blank_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(10) {
+                if start.elapsed() >= timeout {
+                    return Ok(k);
+                }
+                // After a reboot Android can keep the display off. The power key wakes it
+                // to the lock screen; a touch or the wakeup key does not wake this image.
+                debug_log("screen is off; press power to wake");
+                ui.key("power")?;
+                blank_since = None;
+                ui.sleep_ms(1500);
+                continue;
+            }
+        } else {
+            blank_since = None;
+        }
         if dismiss_anr(ui, k)? {
             continue;
         }
-        if k == ScreenKind::Welcome || k == ScreenKind::Home {
+        if k == ScreenKind::LockScreen {
+            if start.elapsed() >= timeout {
+                return Ok(k);
+            }
+            // No secure lock is set by the setup flow, so a swipe up unlocks to Home.
+            debug_log("swipe up on lock screen");
+            ui.drag(640, 740, 640, 200)?;
+            ui.sleep_ms(1500);
+            continue;
+        }
+        if matches!(
+            k,
+            ScreenKind::Welcome
+                | ScreenKind::Home
+                | ScreenKind::Settings
+                | ScreenKind::DevOptions
+        ) {
             return Ok(k);
         }
         if start.elapsed() >= timeout {
@@ -618,7 +703,10 @@ pub fn run_wizard(
 ) -> Result<bool> {
     let first = wait_for_welcome(ui, boot_timeout, layout, progress)?;
     debug_log(&format!("first screen: {first:?}"));
-    if first == ScreenKind::Home {
+    if matches!(
+        first,
+        ScreenKind::Home | ScreenKind::Settings | ScreenKind::DevOptions
+    ) {
         progress(ProgressEvent::Step(
             "Android's welcome screen is already finished.".into(),
         ));
@@ -769,7 +857,9 @@ fn run_wizard_classic(ui: &mut dyn UiDriver) -> Result<bool> {
     if !click_until_kind(ui, 1205, 706, ScreenKind::Lineage, 3, layout)? {
         return Ok(false);
     }
-    // LineageOS features -> turn off "Contribute diagnostic data"
+    // LineageOS features -> turn off "Contribute diagnostic data". Wait for the transition
+    // from the previous screen to finish before reading the switch.
+    ui.sleep_ms(1000);
     let mut telemetry_off = false;
     for _ in 0..4 {
         let s = ui.capture()?;
@@ -877,20 +967,12 @@ pub fn run_settings(
     ui.sleep_ms(1000);
     // Left pane to the bottom -> About phone
     debug_log("scroll left pane and open About phone");
-    ui.drag(180, 700, 180, 150)?;
-    ui.sleep_ms(500);
-    ui.drag(180, 700, 180, 150)?;
-    ui.sleep_ms(600);
+    scroll_pane_to_bottom(ui, 180)?;
     let about_y = if layout == UiLayout::Classic { 296 } else { 225 };
     ui.click(200, about_y)?;
     ui.sleep_ms(2000);
     // About phone opens at the top; scroll the right pane to the bottom (Build number).
-    ui.slow_drag(860, 650, 860, 350)?;
-    ui.sleep_ms(500);
-    ui.slow_drag(860, 650, 860, 350)?;
-    ui.sleep_ms(500);
-    ui.slow_drag(860, 650, 860, 350)?;
-    ui.sleep_ms(800);
+    scroll_pane_to_bottom(ui, 860)?;
     // Tap Build number 8 times to unlock Developer options
     debug_log("tap Build number 8 times");
     for _ in 0..8 {
@@ -905,16 +987,19 @@ pub fn run_settings(
     ui.sleep_ms(1500);
     // Slow drags avoid a fling that can stop one row short of the bottom. The list clamps at
     // the bottom, so extra drags keep the Developer options row at a stable position.
-    for _ in 0..4 {
-        ui.slow_drag(860, 650, 860, 350)?;
-        ui.sleep_ms(400);
-    }
-    ui.sleep_ms(600);
+    scroll_pane_to_bottom(ui, 860)?;
     let dev_y = if layout == UiLayout::Classic { 582 } else { 526 };
-    ui.click(870, dev_y)?;
-    ui.sleep_ms(2000);
     let mut dev = false;
-    for _ in 0..3 {
+    for attempt in 0..3 {
+        if attempt > 0 {
+            // Reopen System from the left pane and scroll to the bottom again. This also
+            // recovers when the previous tap opened a different subpage.
+            ui.click(150, system_y)?;
+            ui.sleep_ms(1500);
+            scroll_pane_to_bottom(ui, 860)?;
+        }
+        ui.click(870, dev_y)?;
+        ui.sleep_ms(2000);
         let s = ui.capture()?;
         let k = classify_for(&s, layout);
         debug_log(&format!("after Developer options click: {k:?}"));
@@ -922,10 +1007,6 @@ pub fn run_settings(
             dev = true;
             break;
         }
-        ui.drag(860, 700, 860, 150)?;
-        ui.sleep_ms(500);
-        ui.click(870, dev_y)?;
-        ui.sleep_ms(2000);
     }
     if !dev {
         return Ok(false);
@@ -1174,6 +1255,22 @@ mod tests {
         }
     }
 
+    fn paint_lock(s: &mut Screen, bg: (u8, u8, u8)) {
+        *s = fill(bg);
+        let white = (240, 240, 240);
+        for x in (40..=180).step_by(2) {
+            set(s, x, 80, white);
+        }
+        for x in (280..=400).step_by(2) {
+            for y in (300..=340).step_by(2) {
+                set(s, x, y, white);
+            }
+        }
+        for x in (380..=900).step_by(2) {
+            set(s, x, 748, white);
+        }
+    }
+
     fn test_screen(kind: ScreenKind) -> Screen {
         let mut s = fill((0x13, 0x1b, 0x1c));
         match kind {
@@ -1229,6 +1326,7 @@ mod tests {
                 s = fill((0x1a, 0x2d, 0x31));
                 set(&mut s, 640, 400, (0x41, 0x96, 0x9c));
             }
+            ScreenKind::LockScreen => paint_lock(&mut s, (0x14, 0x36, 0x37)),
             ScreenKind::Settings => {
                 s = fill((0, 0, 0));
                 set(&mut s, 60, 400, (0x60, 0xd5, 0xf3));
@@ -1304,6 +1402,7 @@ mod tests {
                     }
                 }
             }
+            ScreenKind::LockScreen => paint_lock(&mut s, (70, 60, 20)),
             ScreenKind::Settings => {
                 s = fill((47, 46, 36));
                 set(&mut s, 100, 100, (0, 0, 0));
@@ -1357,6 +1456,7 @@ mod tests {
             ScreenKind::Navigation,
             ScreenKind::Finishing,
             ScreenKind::Home,
+            ScreenKind::LockScreen,
             ScreenKind::Settings,
             ScreenKind::DevOptions,
             ScreenKind::AllowDialog,
@@ -1381,6 +1481,7 @@ mod tests {
             ScreenKind::Navigation,
             ScreenKind::Finishing,
             ScreenKind::Home,
+            ScreenKind::LockScreen,
             ScreenKind::Settings,
             ScreenKind::DevOptions,
             ScreenKind::AllowDialog,
@@ -1524,7 +1625,7 @@ mod tests {
 
         fn drag(&mut self, x1: u32, y1: u32, _x2: u32, _y2: u32) -> Result<()> {
             match self.kind {
-                ScreenKind::Finishing => self.kind = ScreenKind::Home,
+                ScreenKind::Finishing | ScreenKind::LockScreen => self.kind = ScreenKind::Home,
                 ScreenKind::Home => self.app_drawer = true,
                 ScreenKind::Settings => {
                     if x1 == 180 {
@@ -1540,7 +1641,9 @@ mod tests {
         }
 
         fn slow_drag(&mut self, x1: u32, _y1: u32, _x2: u32, _y2: u32) -> Result<()> {
-            if self.kind == ScreenKind::Settings && x1 == 860 {
+            if self.kind == ScreenKind::Settings && x1 == 180 {
+                self.left_scrolled = true;
+            } else if self.kind == ScreenKind::Settings && x1 == 860 {
                 self.right_scrolled = true;
             } else if self.kind == ScreenKind::DevOptions {
                 self.dev_scrolls += 1;
@@ -1549,6 +1652,10 @@ mod tests {
         }
 
         fn scroll(&mut self, _x: u32, _y: u32, _ticks: i32) -> Result<()> {
+            Ok(())
+        }
+
+        fn key(&mut self, _qcode: &str) -> Result<()> {
             Ok(())
         }
 
@@ -1587,6 +1694,34 @@ mod tests {
         )
         .unwrap());
         assert_eq!(ui.kind, ScreenKind::Home);
+    }
+
+    #[test]
+    fn wizard_unlocks_reused_lock_screen() {
+        let mut ui = MockUi::new(ScreenKind::LockScreen);
+        let mut progress = |_ev: ProgressEvent| {};
+        assert!(run_wizard(
+            &mut ui,
+            &mut progress,
+            Duration::from_secs(2),
+            UiLayout::Wide
+        )
+        .unwrap());
+        assert_eq!(ui.kind, ScreenKind::Home);
+    }
+
+    #[test]
+    fn wizard_accepts_resumed_settings() {
+        let mut ui = MockUi::new(ScreenKind::Settings);
+        let mut progress = |_ev: ProgressEvent| {};
+        assert!(run_wizard(
+            &mut ui,
+            &mut progress,
+            Duration::from_millis(100),
+            UiLayout::Wide
+        )
+        .unwrap());
+        assert_eq!(ui.kind, ScreenKind::Settings);
     }
 
     #[test]
