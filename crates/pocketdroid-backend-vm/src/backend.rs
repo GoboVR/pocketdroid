@@ -695,6 +695,7 @@ impl Backend for VmBackend {
         runtime::write_runtime(&self.store, id, &info)?;
         Ok(InstanceState {
             running: true,
+            paused: false,
             pid: Some(pid),
             adb_port: Some(adb_port),
             qmp_port: Some(qmp_port),
@@ -756,13 +757,20 @@ impl Backend for VmBackend {
 
     fn instance_state(&self, id: &str) -> Result<InstanceState> {
         match runtime::read_runtime(&self.store, id) {
-            Some(r) if pocketdroid_core::process::is_our_process(r.pid, &r.marker) => Ok(InstanceState {
-                running: true,
-                pid: Some(r.pid),
-                adb_port: Some(r.adb_port),
-                qmp_port: Some(r.qmp_port),
-                headless: Some(r.headless),
-            }),
+            Some(r) if pocketdroid_core::process::is_our_process(r.pid, &r.marker) => {
+                let paused = Qmp::connect(r.qmp_port)
+                    .and_then(|mut q| q.query_status())
+                    .map(|s| s == "paused")
+                    .unwrap_or(false);
+                Ok(InstanceState {
+                    running: true,
+                    paused,
+                    pid: Some(r.pid),
+                    adb_port: Some(r.adb_port),
+                    qmp_port: Some(r.qmp_port),
+                    headless: Some(r.headless),
+                })
+            }
             Some(_) => {
                 // Stale runtime file: the process is gone. Clean it up.
                 runtime::clear_runtime(&self.store, id);

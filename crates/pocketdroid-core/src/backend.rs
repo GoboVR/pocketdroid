@@ -77,6 +77,8 @@ pub struct StartOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceState {
     pub running: bool,
+    /// True when the machine is frozen with `pause` (Android does not run until `resume`).
+    pub paused: bool,
     pub pid: Option<u32>,
     pub adb_port: Option<u16>,
     pub qmp_port: Option<u16>,
@@ -87,6 +89,7 @@ impl InstanceState {
     pub fn stopped() -> Self {
         Self {
             running: false,
+            paused: false,
             pid: None,
             adb_port: None,
             qmp_port: None,

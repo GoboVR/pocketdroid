@@ -16,6 +16,7 @@ use std::fs::File;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 struct ProgressPrinter {
     json: bool,
@@ -299,6 +300,7 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
     });
     if let Some(s) = state {
         obj["running"] = json!(s.running);
+        obj["paused"] = json!(s.paused);
         obj["pid"] = json!(s.pid);
         obj["adb_port"] = json!(s.adb_port);
         obj["headless"] = json!(s.headless);
@@ -331,7 +333,7 @@ fn cmd_list(backend: &VmBackend, json: bool) -> Result<()> {
             "{:<24} {:<14} {:<9} {:<12} {}",
             cfg.name,
             cfg.version_id,
-            if state.running { "running" } else { "stopped" },
+            state_label(&state),
             adb,
             &cfg.id[..8]
         );
@@ -399,8 +401,20 @@ fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) ->
     } else {
         println!("The Android window will open. First boot can take a few minutes.");
     }
-    println!("On the first start, finish the Android welcome screen once. Until you do, Android limits PC tools (adb).");
+    println!("On the first start, finish the Android welcome screen once in the window.");
+    println!("Then turn on USB debugging: Settings > About phone > tap Build number 7 times,");
+    println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
     Ok(())
+}
+
+fn state_label(state: &pocketdroid_core::backend::InstanceState) -> &'static str {
+    if !state.running {
+        "stopped"
+    } else if state.paused {
+        "paused"
+    } else {
+        "running"
+    }
 }
 
 fn no_display_error(name: &str) -> PdError {
@@ -413,22 +427,34 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
         let cfg = resolve(backend, query)?;
         let state = backend.instance_state(&cfg.id)?;
         let mut android = Value::Null;
-        if state.running {
+        if state.running && !state.paused {
             if let Some(port) = state.adb_port {
                 if let Some(adb_bin) = adb::find_adb(&backend.store) {
                     let serial = format!("127.0.0.1:{port}");
                     adb::adb_connect(&adb_bin, &serial);
-                    let (ok, out, err) =
-                        adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "sys.boot_completed".into()])?;
+                    let probe = ["shell".to_string(), "getprop".into(), "sys.boot_completed".into()];
+                    let (ok, out, err) = adb::adb_output_timeout(
+                        &adb_bin,
+                        &serial,
+                        &probe,
+                        Duration::from_secs(8),
+                    )?;
                     let booted = ok && out.trim() == "1";
                     let setup_required = !ok && is_android_setup_block(err.trim());
+                    let adb_unauthorized = !ok && is_adb_unauthorized(err.trim());
                     let (_, ver, _) = if ok {
-                        adb::adb_output(&adb_bin, &serial, &["shell".into(), "getprop".into(), "ro.build.version.release".into()])?
+                        adb::adb_output_timeout(
+                            &adb_bin,
+                            &serial,
+                            &["shell".into(), "getprop".into(), "ro.build.version.release".into()],
+                            Duration::from_secs(8),
+                        )?
                     } else {
                         (false, String::new(), String::new())
                     };
                     android = json!({
                         "adb_connected": ok,
+                        "adb_unauthorized": adb_unauthorized,
                         "boot_completed": booted,
                         "setup_required": setup_required,
                         "android_version": ver.trim()
@@ -442,7 +468,7 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             println!("Name:      {}", cfg.name);
             println!("Id:        {}", cfg.id);
             println!("Version:   {} ({})", cfg.version_id, cfg.arch);
-            println!("State:     {}", if state.running { "running" } else { "stopped" });
+            println!("State:     {}", state_label(&state));
             if let Some(pid) = state.pid {
                 println!("Process:   {pid}");
             }
@@ -462,8 +488,14 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
                 if let Some(b) = android.get("boot_completed").and_then(|b| b.as_bool()) {
                     println!("Booted:    {}", if b { "yes" } else { "still starting (first boot can take a few minutes)" });
                 }
+                if state.paused {
+                    println!("Frozen:    Android is paused. Run `pocketdroid resume \"{}\"` to continue.", cfg.name);
+                }
                 if android.get("setup_required").and_then(|b| b.as_bool()) == Some(true) {
-                    println!("Setup:     finish the Android welcome screen in the window once, then PC tools (adb) work.");
+                    println!("Setup:     finish the Android welcome screen once in the window, then turn on USB debugging.");
+                }
+                if android.get("adb_unauthorized").and_then(|b| b.as_bool()) == Some(true) {
+                    println!("USB debug: Android waits for you to tap Allow in the window (Settings > System > Developer options > USB debugging).");
                 }
             }
         }
@@ -579,6 +611,14 @@ fn running_serial(backend: &VmBackend, instance: &str) -> Result<(String, String
                 cfg.name
             ))
     })?;
+    let state = backend.instance_state(&cfg.id)?;
+    if state.paused {
+        return Err(PdError::new(
+            "paused",
+            format!("{} is paused (frozen).", cfg.name),
+        )
+        .with_fix(format!("Run `pocketdroid resume \"{}\"` first.", cfg.name)));
+    }
     Ok((cfg.name, serial))
 }
 
@@ -638,7 +678,11 @@ fn cmd_adb_like(backend: &VmBackend, instance: &str, kind: AdbKind, json: bool) 
 
 fn is_android_setup_block(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
-    e.contains("closed") || e.contains("tradein") || e.contains("offline") && e.contains("closed")
+    e.contains("closed") || e.contains("tradein")
+}
+
+fn is_adb_unauthorized(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("unauthorized")
 }
 
 /// Plain-language error for a failed adb call, with the first-time setup hint when relevant.
@@ -648,7 +692,15 @@ fn adb_failure(name: &str, err: &str) -> PdError {
             "android_setup",
             format!("\"{name}\" is still on its Android welcome screen, so Android blocks PC tools for now."),
         )
-        .with_fix("Open the instance window and finish the Android welcome screen once (you can skip Google and Wi-Fi). After that, Pocketdroid tools work. On a PC with no screen, this needs the GUI or a remote desktop.")
+        .with_fix("Open the instance window and finish the Android welcome screen once (you can skip Google and Wi-Fi). Then turn on USB debugging: Settings > About phone > tap Build number 7 times, then Settings > System > Developer options > USB debugging, and tap Allow when Android asks.")
+        .with_details(err.trim().to_string());
+    }
+    if is_adb_unauthorized(err) {
+        return PdError::new(
+            "adb_unauthorized",
+            format!("Android has not allowed this PC to use adb on \"{name}\" yet."),
+        )
+        .with_fix("Open the instance window and tap Allow on the \"Allow USB debugging?\" dialog (tick \"Always allow from this computer\"). If no dialog shows, turn on Settings > System > Developer options > USB debugging.")
         .with_details(err.trim().to_string());
     }
     if err.to_ascii_lowercase().contains("offline") || err.to_ascii_lowercase().contains("not found") {

@@ -5,8 +5,10 @@ use crate::backend::{ProgressEvent, ProgressSink};
 use crate::config::Store;
 use crate::download::{sha1_file, sha256_file, DownloadSpec};
 use crate::error::{PdError, Result};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const REPO_XML_URL: &str = "https://dl.google.com/android/repository/repository2-3.xml";
 const REPO_BASE_URL: &str = "https://dl.google.com/android/repository/";
@@ -277,16 +279,68 @@ pub fn adb_run(adb: &Path, serial: &str, args: &[String]) -> Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
+const DEFAULT_ADB_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Run an adb command and capture its output.
 pub fn adb_output(adb: &Path, serial: &str, args: &[String]) -> Result<(bool, String, String)> {
-    let out = adb_command(adb, serial, args).output().map_err(|e| {
-        PdError::new("adb_error", "adb could not start.").with_details(e.to_string())
-    })?;
-    Ok((
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    ))
+    adb_output_timeout(adb, serial, args, DEFAULT_ADB_TIMEOUT)
+}
+
+/// Like `adb_output`, but stops the adb call after `timeout` (a frozen VM must not hang the CLI).
+pub fn adb_output_timeout(
+    adb: &Path,
+    serial: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<(bool, String, String)> {
+    let mut child = adb_command(adb, serial, args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| PdError::new("adb_error", "adb could not start.").with_details(e.to_string()))?;
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = out_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = err_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(PdError::new("adb_error", "adb could not be checked.").with_details(e.to_string()));
+            }
+        }
+    };
+    let out = out_t.join().unwrap_or_default();
+    let err = err_t.join().unwrap_or_default();
+    let out_s = String::from_utf8_lossy(&out).to_string();
+    let err_s = String::from_utf8_lossy(&err).to_string();
+    match status {
+        Some(st) => Ok((st.success(), out_s, err_s)),
+        None => Ok((false, out_s, "error: timed out".to_string())),
+    }
 }
 
 pub fn adb_command(adb: &Path, serial: &str, args: &[String]) -> Command {
@@ -298,12 +352,29 @@ pub fn adb_command(adb: &Path, serial: &str, args: &[String]) -> Command {
 
 /// Ask adb to connect to a TCP device. Failure is ignored (the next adb call reports the real state).
 pub fn adb_connect(adb: &Path, serial: &str) {
-    let _ = Command::new(adb)
+    let Ok(mut child) = Command::new(adb)
         .arg("connect")
         .arg(serial)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() >= Duration::from_secs(6) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => break,
+        }
+    }
 }
 
 #[cfg(test)]

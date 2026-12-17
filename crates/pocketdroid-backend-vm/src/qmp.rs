@@ -97,6 +97,14 @@ impl Qmp {
     pub fn quit(&mut self) -> Result<()> {
         self.execute("quit", None).map(|_| ())
     }
+    /// QEMU run state: `running`, `paused`, `shutdown`, ...
+    pub fn query_status(&mut self) -> Result<String> {
+        let v = self.execute("query-status", None)?;
+        Ok(v.get("status")
+            .and_then(|s| s.as_str())
+            .unwrap_or("unknown")
+            .to_string())
+    }
 }
 
 #[cfg(test)]

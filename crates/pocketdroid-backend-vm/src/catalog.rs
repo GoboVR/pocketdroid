@@ -42,7 +42,7 @@ pub const IMAGES: &[ImageAsset] = &[
         recommended: true,
         notes: &[
             "Recommended: newest LineageOS branch with security updates",
-            "64-bit only: 32-bit ARM apps do not run",
+            "Runs x86_64 apps. ARM apps (32-bit and 64-bit) do not run: this build has no ARM translator",
             "First boot takes a few minutes",
         ],
     },
@@ -78,7 +78,7 @@ pub const IMAGES: &[ImageAsset] = &[
         notes: &[
             "Older LineageOS branch (Android 16)",
             "Try this if an app does not work on Android 17",
-            "64-bit only: 32-bit ARM apps do not run",
+            "Runs x86_64 apps. ARM apps (32-bit and 64-bit) do not run: this build has no ARM translator",
         ],
     },
     ImageAsset {
