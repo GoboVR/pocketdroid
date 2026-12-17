@@ -277,10 +277,11 @@ mod tests {
         fs::write(&file, b"hello pocketdroid").unwrap();
         let hash = sha256_file(&file).unwrap();
         assert_eq!(hash.len(), 64);
-        assert!(verify_file(&file, &hash, 16));
-        assert!(!verify_file(&file, &hash, 17));
-        fs::write(&file, b"tampered").unwrap();
+        assert_eq!(b"hello pocketdroid".len(), 17);
+        assert!(verify_file(&file, &hash, 17));
         assert!(!verify_file(&file, &hash, 16));
+        fs::write(&file, b"tampered").unwrap();
+        assert!(!verify_file(&file, &hash, 17));
         let _ = fs::remove_dir_all(dir);
     }
 }
