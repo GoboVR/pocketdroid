@@ -307,3 +307,16 @@ replaceable later. **Consequences:** the GUI needs the `pocketdroid` binary next
 streams yet and each action starts a CLI process; callers see JSON output and exit codes only. FRB remains the
 planned long-term bridge (D-011). The GUI also depends on the standalone `material_ui` 1.x package because
 Flutter 3.50.2 deprecates `package:flutter/material.dart`.
+
+## D-030 — Windows window mode uses QEMU's GTK display; SDL window freezes when covered
+**2026-12-18 (Phase 3).** On the ROG (Windows 11, QEMU 11.1.0, WHPX) `-display sdl,gl=off` froze Android at
+2.4-2.7 s of kernel boot (serial stopped at USB tablet/virtio init; QEMU CPU flat; window "(Not Responding)";
+QMP stopped answering), while `--headless` worked. The SDL window had opened behind the maximized terminal
+window. Bringing the SDL window to the foreground right after launch let the same VM boot; `-display sdl`
+without `gl=off` froze the same way. `-display gtk` booted to the Android welcome screen with the window still
+behind the terminal. The exact QEMU/SDL bug is not identified; the trigger is the SDL window not being in front.
+- **Decision:** on Windows, window mode (default/auto/software GPU) asks QEMU for its display list and uses
+  `-display gtk` if available, otherwise `sdl,gl=off`. Linux and macOS keep `sdl,gl=off`. `--gpu hardware`
+  keeps `sdl,gl=on` (still experimental, D-028).
+- **Consequences:** Windows window mode needs GTK in the QEMU build unless the SDL fallback is used; the
+  official QEMU 11.1.0 Windows build includes GTK. Window mode is still untested on Linux and macOS desktops.

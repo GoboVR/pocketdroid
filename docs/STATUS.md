@@ -303,18 +303,34 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
 - Window-mode freeze seen during this test (not GUI-specific): the QEMU window opened but Android froze at
   early kernel boot (serial log stopped at 2.5-3.5 s; QEMU CPU stayed flat). The same freeze happened when
   window mode was started directly from the CLI in the desktop session, while headless start booted normally.
-  Not changed in this review.
+  Cause found and fixed on 2026-12-18 (D-030).
+
+### Window-mode freeze fixed (2026-12-18)
+- Cause: on the ROG, QEMU's SDL window opened behind the maximized terminal window. With the SDL window in
+  the background, QEMU 11.1.0 under WHPX wedged its main loop at about 2.4-2.7 s of kernel boot: the serial
+  log stopped at USB tablet/virtio init, QEMU CPU stayed flat, Windows showed the window as "(Not
+  Responding)", and QMP stopped answering. Bringing the SDL window to the foreground right after launch let
+  the same VM boot; `-display sdl` without `gl=off` froze the same way. `-display gtk` and `--headless`
+  booted normally, with the GTK window still behind the terminal. The exact QEMU/SDL bug is not identified;
+  the trigger is the SDL window not being in front.
+- Fix (D-030): on Windows, window mode uses `-display gtk` when `qemu -display help` lists GTK, and falls back
+  to `sdl,gl=off` if GTK is missing. Linux and macOS keep SDL; `--gpu hardware` keeps `sdl,gl=on` (D-028).
+- Checked on the ROG with the rebuilt release CLI: `pocketdroid start WinBoot` launched QEMU with `-display
+  gtk`; the serial log passed 25-30 s, QEMU CPU kept rising, QMP answered, the desktop showed the QEMU GTK
+  window with Android, and the guest screen reached the LineageOS welcome screen (1280x800, first boot). A
+  `pocketdroid --json list` about 1.7 s after start (the call the GUI makes) did not wedge it. Headless start
+  still worked. `cargo test --workspace` passed (30 tests).
 
 ### Known limits after Phase 3
 - No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
 - Full create/setup flow and background start were tested end-to-end in the real Windows GUI. Window start
-  launched the VM and updated the card, but Android itself was frozen in window mode during the ROG test (also
-  from the CLI). Pause/Resume, Rename/Copy/Delete, Check PC and Settings were covered by widget tests, not
-  clicked through in the real GUI.
+  launched the VM and updated the card; Android was frozen in window mode during the ROG test (also from the
+  CLI) and the fix was verified with the CLI afterwards (D-030). Pause/Resume, Rename/Copy/Delete, Check PC
+  and Settings were covered by widget tests, not clicked through in the real GUI.
 - Linux and macOS builds are not tested yet (DELL is online but has no Flutter install; no Mac). No installers
   yet.
-- Window-mode Android start on the ROG needs another look: the VM froze at early boot in a QEMU SDL window
-  during the GUI review test, while the same instance booted normally with `--headless`.
+- Window-mode start on the ROG uses GTK and boots (D-030); Linux and macOS window start is still untested
+  in a desktop session.
 - GUI work in this phase is committed locally; the earlier documentation commit is the last pushed commit.
 
 ## Next

@@ -38,13 +38,15 @@ pub struct LaunchSpec {
     pub qmp_port: u16,
     pub headless: bool,
     pub gpu: GpuMode,
+    /// Use QEMU's GTK window instead of SDL (needed on Windows; see D-030).
+    pub gtk_window: bool,
     pub serial_log: PathBuf,
     pub pid_file: PathBuf,
     pub daemonize: bool,
 }
 
 /// What GPU device and display backend the spec will use.
-pub fn gpu_choice(gpu: GpuMode, headless: bool) -> (&'static str, Vec<String>) {
+pub fn gpu_choice(gpu: GpuMode, headless: bool, gtk_window: bool) -> (&'static str, Vec<String>) {
     // Phase 1: Auto behaves like Software (2D virtio-gpu, software rendering inside Android).
     let hardware = matches!(gpu, GpuMode::Hardware);
     let device = if hardware {
@@ -52,10 +54,14 @@ pub fn gpu_choice(gpu: GpuMode, headless: bool) -> (&'static str, Vec<String>) {
     } else {
         "virtio-gpu-pci"
     };
+    // On Windows an SDL window that opens behind another window wedges QEMU's main loop
+    // under WHPX (D-030). GTK does not have this problem.
     let display = if headless {
         vec!["-display".into(), "none".into()]
     } else if hardware {
         vec!["-display".into(), "sdl,gl=on".into()]
+    } else if gtk_window {
+        vec!["-display".into(), "gtk".into()]
     } else {
         vec!["-display".into(), "sdl,gl=off".into()]
     };
@@ -131,7 +137,7 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     push_all(&mut a, &["-device", "virtio-rng-pci"]);
 
     // GPU + display.
-    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless);
+    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless, s.gtk_window);
     push_all(&mut a, &["-device", gpu_device]);
     a.extend(display_args);
 
@@ -332,6 +338,21 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
     None
 }
 
+/// Ask QEMU whether this build lists a display backend (for example `gtk`, `sdl`).
+pub fn qemu_has_display(qemu_bin: &Path, backend: &str) -> bool {
+    match std::process::Command::new(qemu_bin).args(["-display", "help"]).output() {
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out.status.success() && text.lines().any(|l| l.trim() == backend)
+        }
+        Err(_) => false,
+    }
+}
+
 /// Ask QEMU whether this build lists the accelerator (for example `whpx`, `hvf`, `tcg`).
 pub fn qemu_has_accel(qemu_bin: &Path, accel: &str) -> bool {
     match std::process::Command::new(qemu_bin).args(["-accel", "help"]).output() {
@@ -420,6 +441,7 @@ mod tests {
             qmp_port: 15556,
             headless: true,
             gpu: GpuMode::Auto,
+            gtk_window: false,
             serial_log: PathBuf::from("/data/logs/abc-serial.log"),
             pid_file: PathBuf::from("/data/instances/abc/qemu.pid"),
             daemonize: true,
@@ -453,6 +475,18 @@ mod tests {
         let line = build_args(&s).join(" ");
         assert!(line.contains("-device virtio-gpu-pci"));
         assert!(line.contains("-display sdl,gl=off"));
+    }
+
+    #[test]
+    fn gtk_window_uses_gtk_display() {
+        let mut s = sample_spec();
+        s.headless = false;
+        s.gpu = GpuMode::Auto;
+        s.gtk_window = true;
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-pci"));
+        assert!(line.contains("-display gtk"));
+        assert!(!line.contains("-display sdl"));
     }
 
     #[test]

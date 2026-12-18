@@ -72,6 +72,8 @@ update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
   while this prompt is open, answer the prompt first.
 - `--gpu hardware` is experimental: on some Windows GPU drivers (seen with AMD) it crashes QEMU. The default
   `auto` (software graphics inside Android) works and is the recommended choice. See D-028.
+- On Windows, window mode uses QEMU's GTK window when the QEMU build has it. An SDL window can freeze the VM
+  when another window covers it; without GTK, Pocketdroid falls back to SDL.
 
 ## Desktop app (GUI)
 
@@ -96,9 +98,9 @@ flutter test
 flutter build windows --release
 ```
 
-The create wizard and background start were tested end-to-end in the Windows release on the ROG. Window start
-opened the Android window, but Android froze at early boot in that test (also when started from the CLI); see
-`docs/STATUS.md`.
+The create wizard, background start and window start were tested in the Windows release on the ROG. Window
+mode on Windows uses QEMU's GTK display because an SDL window can freeze the VM when another window covers
+it; see `docs/STATUS.md`.
 
 Linux (`flutter build linux`) and macOS (`flutter build macos`) are generated but not tested yet. Apps, add-ons,
 tray, notifications and installers are not in this shell yet.

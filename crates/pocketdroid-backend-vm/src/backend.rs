@@ -677,6 +677,8 @@ impl Backend for VmBackend {
         }
         let serial_log = self.store.logs_dir().join(format!("{id}-serial.log"));
         let marker = id.to_string();
+        // Windows: SDL windows can wedge QEMU when another window covers them (D-030).
+        let gtk_window = cfg!(target_os = "windows") && qemu::qemu_has_display(&qemu_bin, "gtk");
         let spec = LaunchSpec {
             qemu_bin: qemu_bin.clone(),
             marker: marker.clone(),
@@ -693,6 +695,7 @@ impl Backend for VmBackend {
             qmp_port,
             headless,
             gpu: GpuMode::parse(&cfg.gpu_mode),
+            gtk_window,
             serial_log,
             pid_file: pid_file.clone(),
             daemonize: cfg!(unix),
