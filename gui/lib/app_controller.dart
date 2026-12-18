@@ -45,6 +45,7 @@ class AppController extends ChangeNotifier {
   bool get initialized => _initialized;
 
   Future<void> initialize() async {
+    if (_loading) return;
     _loading = true;
     _error = null;
     notifyListeners();
@@ -88,6 +89,7 @@ class AppController extends ChangeNotifier {
   Future<void> refreshInstances() async {
     try {
       _instances = await service.listInstances();
+      _error = null;
     } catch (e) {
       _error = _messageFor(e);
     }

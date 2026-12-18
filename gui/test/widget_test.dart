@@ -308,6 +308,12 @@ void main() {
     expect(service.lastCreate!.theme, 'light');
     expect(service.lastCreate!.noSetup, isFalse);
     expect(find.text('"Play" is ready.'), findsOneWidget);
+    expect(
+      find.text(
+        'USB debugging is on and this PC is allowed.\n\nStart it any time with the Start button.',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Back to My Androids'));
     await tester.pumpAndSettle();

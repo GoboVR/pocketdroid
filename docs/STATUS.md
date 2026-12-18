@@ -273,12 +273,48 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   info left part of the old maximized frame behind, while the standard single `ShowWindow(SW_SHOWNORMAL)` renders
   correctly with a normal launch.
 
+### Review fixes (2026-12-17)
+- `gui/lib/create_wizard.dart` imported `../app_controller.dart`, `../models.dart` and `../widgets/common.dart`
+  from `gui/lib/`, so the committed app did not compile. Fixed to local imports (`app_controller.dart`,
+  `models.dart`, `widgets/common.dart`). `flutter analyze` is clean again.
+- `AppController.initialize()` now ignores a second call while it is loading; `refreshInstances()` clears an old
+  error banner after a success. A missing or misplaced `pocketdroid` program now shows a plain message with the
+  `POCKETDROID_CLI` hint instead of a raw `ProcessException`.
+- The creation result screen no longer repeats "USB debugging is on and this PC is allowed." on success or the
+  window/setup instructions on failure.
+- Windows window centering now includes the work area's left/top offset (for example a taskbar on the left or
+  top).
+- Checks on the ROG: `flutter analyze --no-pub` clean; `flutter test --no-pub` 18 tests pass; the 2 real-CLI
+  tests pass against the release CLI; `flutter build windows --release` passes.
+
+### End-to-end test in the Windows GUI on the ROG (2026-12-17, release build)
+- Launched the release app (`pocketdroid_gui.exe` with `pocketdroid.exe` next to it) in the desktop session. It
+  opened maximized through the Task Scheduler test launcher (startup info), but rendered correctly.
+- New Android wizard: name `GuiTest`, LineageOS 24.0, look Light, language `de-DE`, time zone
+  `Europe/Berlin`, automatic setup on. Create Android downloaded and unpacked LineageOS 24.0, ran the automatic
+  setup and showed the result screen `"GuiTest" is ready.`; `pocketdroid status GuiTest` showed `Setup: done`,
+  `Language: de-DE`, `Theme: light`, `Time zone: Europe/Berlin`.
+- Start in background: the card showed Running, `Background (no window)`, `adb 127.0.0.1:<port>`, `Fast
+  (WHPX)`; Android 17 reached `Booted: yes`; `getprop persist.sys.locale` = `de-DE`, `persist.sys.timezone` =
+  `Europe/Berlin`, `cmd uimode night` = `Night mode: no`.
+- Start (window): the result screen's Start Android button and the card's Start button both launched the QEMU
+  window and the card showed Running / `Window` / `Fast (WHPX)`; Stop returned the card to Stopped; Refresh
+  updated the card after a CLI stop; the wizard opened and went back.
+- Window-mode freeze seen during this test (not GUI-specific): the QEMU window opened but Android froze at
+  early kernel boot (serial log stopped at 2.5-3.5 s; QEMU CPU stayed flat). The same freeze happened when
+  window mode was started directly from the CLI in the desktop session, while headless start booted normally.
+  Not changed in this review.
+
 ### Known limits after Phase 3
 - No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
-- The full create/setup/start flow was not run end-to-end in the real GUI on a desktop; widget tests cover the
-  flows with a fake service, and the CLI adapter is tested against the real CLI for read commands and error
-  mapping.
-- Linux and macOS builds are not tested yet (DELL offline, no Mac). No installers yet.
+- Full create/setup flow and background start were tested end-to-end in the real Windows GUI. Window start
+  launched the VM and updated the card, but Android itself was frozen in window mode during the ROG test (also
+  from the CLI). Pause/Resume, Rename/Copy/Delete, Check PC and Settings were covered by widget tests, not
+  clicked through in the real GUI.
+- Linux and macOS builds are not tested yet (DELL is online but has no Flutter install; no Mac). No installers
+  yet.
+- Window-mode Android start on the ROG needs another look: the VM froze at early boot in a QEMU SDL window
+  during the GUI review test, while the same instance booted normally with `--headless`.
 - GUI work in this phase is committed locally; the earlier documentation commit is the last pushed commit.
 
 ## Next

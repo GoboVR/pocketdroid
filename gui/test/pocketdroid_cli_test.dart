@@ -252,6 +252,23 @@ void main() {
         throwsA(isA<PocketdroidException>()),
       );
     });
+
+    test('missing program gives a plain error', () async {
+      final cli = PocketdroidCli(
+        executable: 'missing-pocketdroid',
+        runner: (exe, args) async {
+          throw ProcessException(exe, args, 'not found', 2);
+        },
+      );
+      expect(
+        cli.info,
+        throwsA(
+          isA<PocketdroidException>()
+              .having((e) => e.message, 'message', contains('could not start'))
+              .having((e) => e.fix, 'fix', contains('POCKETDROID_CLI')),
+        ),
+      );
+    });
   });
 
   group('AppPrefsStore', () {

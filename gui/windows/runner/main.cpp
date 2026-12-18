@@ -38,8 +38,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   int height = work_height - 70 < 820 ? work_height - 70 : 820;
   if (width < 640) width = work_width > 640 ? 640 : work_width;
   if (height < 480) height = work_height > 480 ? 480 : work_height;
-  Win32Window::Point origin((work_width - width) / 2,
-                            (work_height - height) / 2);
+  const int work_left = static_cast<int>(work_area.left / dpi_scale);
+  const int work_top = static_cast<int>(work_area.top / dpi_scale);
+  int origin_x = work_left + (work_width - width) / 2;
+  int origin_y = work_top + (work_height - height) / 2;
+  if (origin_x < 0) origin_x = 0;
+  if (origin_y < 0) origin_y = 0;
+  Win32Window::Point origin(origin_x, origin_y);
   Win32Window::Size size(width, height);
   if (!window.Create(L"Pocketdroid", origin, size)) {
     return EXIT_FAILURE;

@@ -73,7 +73,16 @@ class PocketdroidCli implements PocketdroidService {
     List<String> args, {
     bool allowNotOk = false,
   }) async {
-    final result = await _runner(executable, [...args, '--json']);
+    final ProcessResult result;
+    try {
+      result = await _runner(executable, [...args, '--json']);
+    } on ProcessException {
+      throw PocketdroidException(
+        'Pocketdroid could not start its core program ($executable).',
+        fix:
+            'Put the pocketdroid program next to this app, or set POCKETDROID_CLI to its full path.',
+      );
+    }
     final stdoutText = _text(result.stdout);
     final stderrText = _text(result.stderr);
 

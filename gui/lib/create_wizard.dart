@@ -3,9 +3,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../app_controller.dart';
-import '../models.dart';
-import '../widgets/common.dart';
+import 'app_controller.dart';
+import 'models.dart';
+import 'widgets/common.dart';
 
 class CreateWizardPage extends StatefulWidget {
   const CreateWizardPage({super.key, required this.controller});
@@ -736,14 +736,19 @@ class _ResultViewState extends State<_ResultView> {
       iconColor = scheme.primary;
     } else if (setup.done) {
       title = '"$name" is ready.';
-      message =
-          '${setup.message}\n\nUSB debugging is on and this PC is allowed. Start it any time with the Start button.';
+      final detail = setup.message.replaceFirst(
+        RegExp('^${RegExp.escape(name)} is ready\\.\\s*'),
+        '',
+      );
+      message = detail.isEmpty
+          ? 'USB debugging is on and this PC is allowed. Start it any time with the Start button.'
+          : '$detail\n\nStart it any time with the Start button.';
       icon = Icons.check_circle;
       iconColor = scheme.primary;
     } else {
       title = '"$name" was created, but setup did not finish.';
       message =
-          '${setup.message}\n\nStart it in a window and finish the Android welcome screen by hand. Then tap Finish setup on its card to try the automatic steps again.';
+          '${setup.message}\n\nAfter that, tap Finish setup on its card to try the automatic steps again.';
       icon = Icons.warning_amber_rounded;
       iconColor = scheme.error;
     }

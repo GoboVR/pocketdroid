@@ -96,6 +96,10 @@ flutter test
 flutter build windows --release
 ```
 
+The create wizard and background start were tested end-to-end in the Windows release on the ROG. Window start
+opened the Android window, but Android froze at early boot in that test (also when started from the CLI); see
+`docs/STATUS.md`.
+
 Linux (`flutter build linux`) and macOS (`flutter build macos`) are generated but not tested yet. Apps, add-ons,
 tray, notifications and installers are not in this shell yet.
 
