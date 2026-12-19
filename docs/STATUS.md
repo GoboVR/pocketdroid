@@ -321,12 +321,25 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   `pocketdroid --json list` about 1.7 s after start (the call the GUI makes) did not wedge it. Headless start
   still worked. `cargo test --workspace` passed (30 tests).
 
+### Real GUI window start re-tested on the ROG (2026-12-18)
+- Rebuilt the release CLI (`cargo build --release`) and the Flutter GUI (`flutter build windows --release`) on the
+  ROG from `6024036`, with the GTK fix in place. `flutter analyze --no-pub` was not re-run; the GUI source was
+  unchanged since the last clean check.
+- Launched the release GUI in the desktop session with `POCKETDROID_HOME` pointing at a test folder. Clicked
+  **Start** on the `WinGuiStart` card (LineageOS 24.0, automatic setup had not finished).
+- The GUI launched QEMU with `-display gtk` (seen in the QEMU command line); `pocketdroid status` showed
+  `State: running`, `Mode: window`, `Speed: fast (WHPX)`. The serial log passed 90 s, QEMU CPU kept rising and
+  stayed responsive, and QMP answered. The desktop and QMP screenshots showed the LineageOS boot animation and
+  then the Android lock screen in the QEMU GTK window. A Windows Security firewall prompt for Chroma.exe was in
+  front and blocked input; it was dismissed with **Cancel** (nothing allowed).
+- The test instance, data folder, logs, scheduled tasks and temp files were removed afterwards.
+
 ### Known limits after Phase 3
 - No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
-- Full create/setup flow and background start were tested end-to-end in the real Windows GUI. Window start
-  launched the VM and updated the card; Android was frozen in window mode during the ROG test (also from the
-  CLI) and the fix was verified with the CLI afterwards (D-030). Pause/Resume, Rename/Copy/Delete, Check PC
-  and Settings were covered by widget tests, not clicked through in the real GUI.
+- Full create/setup flow, background start and window start were tested end-to-end in the real Windows GUI.
+  After the D-030 fix, **Start** in the real GUI booted Android to its lock screen on the ROG (2026-12-18).
+  Pause/Resume, Rename/Copy/Delete, Check PC and Settings were covered by widget tests, not clicked through in
+  the real GUI.
 - Linux and macOS builds are not tested yet (DELL is online but has no Flutter install; no Mac). No installers
   yet.
 - Window-mode start on the ROG uses GTK and boots (D-030); Linux and macOS window start is still untested

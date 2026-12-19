@@ -320,3 +320,5 @@ behind the terminal. The exact QEMU/SDL bug is not identified; the trigger is th
   keeps `sdl,gl=on` (still experimental, D-028).
 - **Consequences:** Windows window mode needs GTK in the QEMU build unless the SDL fallback is used; the
   official QEMU 11.1.0 Windows build includes GTK. Window mode is still untested on Linux and macOS desktops.
+  Re-tested from the release Flutter GUI on the ROG (2026-12-18): **Start** in window launched QEMU with
+  `-display gtk` and Android booted to its lock screen.
