@@ -147,6 +147,10 @@ class InstanceInfo {
     required this.language,
     required this.theme,
     required this.timezone,
+    this.width = 1280,
+    this.height = 800,
+    this.dpi = 240,
+    this.vncPort,
     required this.preSetupDone,
     required this.running,
     required this.paused,
@@ -167,6 +171,10 @@ class InstanceInfo {
   final String language;
   final String theme;
   final String timezone;
+  final int width;
+  final int height;
+  final int dpi;
+  final int? vncPort;
   final bool preSetupDone;
   final bool running;
   final bool paused;
@@ -179,6 +187,24 @@ class InstanceInfo {
   bool get isPaused => running && paused;
   bool get isStopped => !running;
   bool get isHeadless => headless == true;
+  bool get isFramed => vncPort != null;
+
+  /// `phone`, `tablet` or `desktop`, from the screen shape.
+  String get screenKind {
+    if (height > width) return width <= 900 ? 'phone' : 'tablet';
+    return 'desktop';
+  }
+
+  String get screenName {
+    switch (screenKind) {
+      case 'phone':
+        return 'Phone';
+      case 'tablet':
+        return 'Tablet';
+      default:
+        return 'Desktop';
+    }
+  }
 
   factory InstanceInfo.fromJson(Map<String, dynamic> json) {
     return InstanceInfo(
@@ -193,6 +219,10 @@ class InstanceInfo {
       language: json['language'] as String? ?? '',
       theme: json['theme'] as String? ?? '',
       timezone: json['timezone'] as String? ?? '',
+      width: (json['width'] as num?)?.toInt() ?? 1280,
+      height: (json['height'] as num?)?.toInt() ?? 800,
+      dpi: (json['dpi'] as num?)?.toInt() ?? 240,
+      vncPort: (json['vnc_port'] as num?)?.toInt(),
       preSetupDone: json['pre_setup_done'] as bool? ?? false,
       running: json['running'] as bool? ?? false,
       paused: json['paused'] as bool? ?? false,
@@ -298,6 +328,7 @@ class CreateOptions {
     this.ramMb,
     this.storageGb,
     this.gpuMode,
+    this.display = 'desktop',
     this.noSetup = false,
   });
 
@@ -311,5 +342,6 @@ class CreateOptions {
   final int? ramMb;
   final int? storageGb;
   final String? gpuMode;
+  final String display;
   final bool noSetup;
 }

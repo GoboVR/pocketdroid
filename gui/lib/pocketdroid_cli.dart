@@ -24,7 +24,11 @@ abstract class PocketdroidService {
   Future<InstanceStatus> status(String name);
   Future<CreateResult> create(CreateOptions options);
   Future<SetupOutcome> setup(String name);
-  Future<InstanceInfo> start(String name, {bool headless = false});
+  Future<InstanceInfo> start(
+    String name, {
+    bool headless = false,
+    bool framed = false,
+  });
   Future<void> stop(String name);
   Future<void> pause(String name);
   Future<void> resume(String name);
@@ -186,6 +190,7 @@ class PocketdroidCli implements PocketdroidService {
     if (options.gpuMode != null && options.gpuMode!.isNotEmpty) {
       args.addAll(['--gpu', options.gpuMode!]);
     }
+    if (options.display.isNotEmpty) args.addAll(['--display', options.display]);
     if (options.noSetup) args.add('--no-setup');
     return CreateResult.fromJson(await _runJson(args));
   }
@@ -199,8 +204,17 @@ class PocketdroidCli implements PocketdroidService {
   }
 
   @override
-  Future<InstanceInfo> start(String name, {bool headless = false}) async {
-    final args = <String>['start', name, if (headless) '--headless'];
+  Future<InstanceInfo> start(
+    String name, {
+    bool headless = false,
+    bool framed = false,
+  }) async {
+    final args = <String>[
+      'start',
+      name,
+      if (headless) '--headless',
+      if (framed) '--framed',
+    ];
     final json = await _runJson(args);
     return InstanceInfo.fromJson(json['instance'] as Map<String, dynamic>);
   }

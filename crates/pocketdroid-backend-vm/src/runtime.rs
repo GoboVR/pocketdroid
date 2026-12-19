@@ -18,6 +18,8 @@ pub struct RuntimeInfo {
     pub started_at: u64,
     #[serde(default)]
     pub accel: String,
+    #[serde(default)]
+    pub vnc_port: Option<u16>,
 }
 
 pub fn runtime_path(store: &Store, id: &str) -> PathBuf {

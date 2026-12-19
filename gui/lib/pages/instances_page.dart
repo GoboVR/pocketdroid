@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../create_wizard.dart';
+import '../device_viewer.dart';
 import '../models.dart';
 import '../widgets/common.dart';
 
@@ -55,6 +56,51 @@ class _InstancesPageState extends State<InstancesPage> {
       if (!mounted) return;
       await showErrorDialog(context, e);
     }
+  }
+
+  Future<void> _startFramed(InstanceInfo instance) async {
+    try {
+      final started = await c.start(instance.name, framed: true);
+      final port = started.vncPort;
+      if (!mounted) return;
+      if (port == null) {
+        await showInfoDialog(
+          context,
+          title: 'No screen stream',
+          message:
+              'Pocketdroid could not open the frame window for ${instance.name}. Start it in the normal window instead.',
+        );
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => DeviceViewerPage(
+            controller: c,
+            instance: started,
+            vncPort: port,
+          ),
+        ),
+      );
+      if (mounted) await c.refreshInstances();
+    } catch (e) {
+      if (!mounted) return;
+      await showErrorDialog(context, e);
+    }
+  }
+
+  Future<void> _showScreen(InstanceInfo instance) async {
+    final port = instance.vncPort;
+    if (port == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DeviceViewerPage(
+          controller: c,
+          instance: instance,
+          vncPort: port,
+        ),
+      ),
+    );
+    if (mounted) await c.refreshInstances();
   }
 
   Future<void> _delete(InstanceInfo instance) async {
@@ -198,6 +244,8 @@ class _InstancesPageState extends State<InstancesPage> {
                       onPause: () => _run(() => c.pause(instance.name)),
                       onResume: () => _run(() => c.resume(instance.name)),
                       onSetup: () => _runSetup(instance),
+                      onStartFramed: () => _startFramed(instance),
+                      onShowScreen: () => _showScreen(instance),
                       onDelete: () => _delete(instance),
                       onRename: () => _rename(instance),
                       onClone: () => _clone(instance),
@@ -295,6 +343,8 @@ class _InstanceCard extends StatelessWidget {
     required this.onPause,
     required this.onResume,
     required this.onSetup,
+    required this.onStartFramed,
+    required this.onShowScreen,
     required this.onDelete,
     required this.onRename,
     required this.onClone,
@@ -307,6 +357,8 @@ class _InstanceCard extends StatelessWidget {
   final VoidCallback onPause;
   final VoidCallback onResume;
   final VoidCallback onSetup;
+  final VoidCallback onStartFramed;
+  final VoidCallback onShowScreen;
   final VoidCallback onDelete;
   final VoidCallback onRename;
   final VoidCallback onClone;
@@ -399,6 +451,15 @@ class _InstanceCard extends StatelessWidget {
                 _Meta(icon: Icons.language, text: instance.language),
                 _Meta(icon: Icons.contrast, text: instance.theme),
                 _Meta(icon: Icons.schedule, text: instance.timezone),
+                _Meta(
+                  icon: instance.screenKind == 'phone'
+                      ? Icons.smartphone
+                      : instance.screenKind == 'tablet'
+                      ? Icons.tablet_mac
+                      : Icons.desktop_windows,
+                  text:
+                      '${instance.screenName} ${instance.width}×${instance.height}',
+                ),
                 if (!controller.prefs.simpleMode) ...[
                   _Meta(
                     icon: Icons.memory,
@@ -422,7 +483,12 @@ class _InstanceCard extends StatelessWidget {
                       icon: Icons.usb,
                       text: 'adb 127.0.0.1:${instance.adbPort}',
                     ),
-                  if (instance.headless != null)
+                  if (instance.vncPort != null)
+                    const _Meta(
+                      icon: Icons.smartphone,
+                      text: 'Framed screen',
+                    )
+                  else if (instance.headless != null)
                     _Meta(
                       icon: Icons.desktop_windows_outlined,
                       text: instance.isHeadless
@@ -451,6 +517,11 @@ class _InstanceCard extends StatelessWidget {
                     label: const Text('Start'),
                   ),
                   OutlinedButton.icon(
+                    onPressed: blocked ? null : onStartFramed,
+                    icon: const Icon(Icons.smartphone),
+                    label: const Text('Start with frame'),
+                  ),
+                  OutlinedButton.icon(
                     onPressed: blocked ? null : () => onStart(true),
                     icon: const Icon(Icons.desktop_access_disabled),
                     label: const Text('Start in background'),
@@ -462,6 +533,12 @@ class _InstanceCard extends StatelessWidget {
                       label: const Text('Finish setup'),
                     ),
                 ],
+                if (instance.isFramed)
+                  FilledButton.tonalIcon(
+                    onPressed: blocked ? null : onShowScreen,
+                    icon: const Icon(Icons.smartphone),
+                    label: const Text('Show screen'),
+                  ),
                 if (instance.isRunning && !instance.isPaused) ...[
                   FilledButton.tonalIcon(
                     onPressed: blocked ? null : onPause,

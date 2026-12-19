@@ -37,6 +37,11 @@ pub struct LaunchSpec {
     pub fastboot_port: u16,
     pub qmp_port: u16,
     pub headless: bool,
+    /// Guest screen size (the GPU EDID preferred mode).
+    pub width: u32,
+    pub height: u32,
+    /// VNC display number for framed mode (`port = 5900 + number`); `None` for normal starts.
+    pub vnc_display: Option<u16>,
     pub gpu: GpuMode,
     /// Use QEMU's GTK window instead of SDL (needed on Windows; see D-030).
     pub gtk_window: bool,
@@ -136,10 +141,17 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     push_all(&mut a, &["-device", "virtio-serial"]);
     push_all(&mut a, &["-device", "virtio-rng-pci"]);
 
-    // GPU + display.
-    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless, s.gtk_window);
-    push_all(&mut a, &["-device", gpu_device]);
+    // GPU + display. The GPU tells Android the screen shape before it boots.
+    let vnc = s.vnc_display.is_some();
+    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless || vnc, s.gtk_window);
+    a.extend(vec![
+        "-device".to_string(),
+        format!("{gpu_device},xres={},yres={}", s.width, s.height),
+    ]);
     a.extend(display_args);
+    if let Some(d) = s.vnc_display {
+        a.extend(vec!["-vnc".to_string(), format!("127.0.0.1:{d}")]);
+    }
 
     // UEFI firmware (code read-only, variables per instance).
     a.extend(vec![
@@ -431,6 +443,9 @@ mod tests {
             fastboot_port: 15554,
             qmp_port: 15556,
             headless: true,
+            width: 1280,
+            height: 800,
+            vnc_display: None,
             gpu: GpuMode::Auto,
             gtk_window: false,
             serial_log: PathBuf::from("/data/logs/abc-serial.log"),
@@ -464,8 +479,22 @@ mod tests {
         s.headless = false;
         s.gpu = GpuMode::Software;
         let line = build_args(&s).join(" ");
-        assert!(line.contains("-device virtio-gpu-pci"));
+        assert!(line.contains("-device virtio-gpu-pci,xres=1280,yres=800"));
         assert!(line.contains("-display sdl,gl=off"));
+    }
+
+    #[test]
+    fn phone_shape_and_framed_mode_use_gpu_size_and_local_vnc() {
+        let mut s = sample_spec();
+        s.width = 720;
+        s.height = 1560;
+        s.vnc_display = Some(97);
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-pci,xres=720,yres=1560"));
+        assert!(line.contains("-display none"));
+        assert!(line.contains("-vnc 127.0.0.1:97"));
+        assert!(!line.contains("-display sdl"));
+        assert!(!line.contains("0.0.0.0"));
     }
 
     #[test]

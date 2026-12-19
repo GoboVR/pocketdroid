@@ -5,6 +5,7 @@ pub mod adb;
 pub mod archive;
 pub mod backend;
 pub mod config;
+pub mod display;
 pub mod download;
 pub mod error;
 pub mod instance;

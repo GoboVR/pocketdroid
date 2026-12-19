@@ -116,6 +116,8 @@ void main() {
         '32',
         '--gpu',
         'software',
+        '--display',
+        'desktop',
         '--no-setup',
         '--json',
       ]);

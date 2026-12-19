@@ -128,11 +128,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> start(String name, {bool headless = false}) async {
+  Future<InstanceInfo> start(
+    String name, {
+    bool headless = false,
+    bool framed = false,
+  }) async {
     _setBusy(true);
     try {
-      await service.start(name, headless: headless);
+      final info = await service.start(name, headless: headless, framed: framed);
       await refreshInstances();
+      return info;
     } finally {
       _setBusy(false);
     }

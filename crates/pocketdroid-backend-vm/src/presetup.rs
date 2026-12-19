@@ -1215,6 +1215,22 @@ pub fn apply_settings(adb: &Path, serial: &str, cfg: &InstanceConfig) -> Result<
     if !ok || !out.to_ascii_lowercase().contains(&want) {
         return Ok(false);
     }
+    // Screen shape and density. Rounded to the chosen phone/tablet shape; the default
+    // 1280x800 screen needs no override.
+    if !pocketdroid_core::display::is_default(cfg.width, cfg.height, cfg.dpi) {
+        let size = format!("{}x{}", cfg.width, cfg.height);
+        let _ = adb_shell(adb, serial, &["shell", "wm", "size", &size])?;
+        let (ok_size, out_size, _) = adb_shell(adb, serial, &["shell", "wm", "size"])?;
+        if !ok_size || !out_size.contains(&size) {
+            return Ok(false);
+        }
+        let dpi = cfg.dpi.to_string();
+        let _ = adb_shell(adb, serial, &["shell", "wm", "density", &dpi])?;
+        let (ok_dpi, out_dpi, _) = adb_shell(adb, serial, &["shell", "wm", "density"])?;
+        if !ok_dpi || !out_dpi.contains(&dpi) {
+            return Ok(false);
+        }
+    }
     // Welcome screen finished?
     let (ok1, out1, _) = adb_shell(
         adb,

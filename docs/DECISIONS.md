@@ -385,3 +385,51 @@ version-appropriate GApps.
 **Decision:** the realistic target list is **Android 4.4–17**: LineageOS/CM for 6.0+, Android-x86 stock or CM
 for 4.4–9.0. Old images need non-virtio graphics, their own GApps choice and the manual setup fallback; they
 are added later as tested catalog entries with their own notes, not in Phase 4.
+
+**Status (2026-12-19):** not added yet. See D-035 for the next slice and the source findings.
+
+## D-034 — Screen shapes and device frame viewer (2026-12-19, user idea)
+The user asked for different window sizes (desktop window, phone, tablet) and a phone/tablet border
+around the screen like Android Studio.
+- **Screen shape:** every instance stores `width`, `height` and `dpi` in `instance.toml`. Presets in
+  `pocketdroid-core/src/display.rs`: `desktop` 1280×800 @ 240 dpi (default), `phone` 720×1560 @ 320 dpi,
+  `tablet` 1200×1920 @ 240 dpi. CLI: `create ... --display phone|tablet|desktop` or a custom
+  `WIDTHxHEIGHT@DPI`; GUI: **Screen shape** selector in the create wizard. The shape is part of the
+  ready-image key (D-032), so a phone ready image is only reused for phone instances.
+- **QEMU:** the default `virtio-gpu-pci` device gets `xres=W,yres=H` (and `virtio-gpu-gl-pci` in hardware
+  mode). The guest Android reads that as its physical display size.
+- **Automatic setup:** always runs at 1280×800 because the tested welcome-screen and Settings click
+  positions are tied to that layout (`first_run_setup` starts the setup VM at 1280×800 and maps clicks
+  with the same size). After the wizard and USB debugging are done, `apply_settings` sets the chosen
+  shape with `adb shell wm size WxH` and `wm density DPI` (only when they differ from 1280×800 @ 240) and
+  checks the reported values.
+- **Framed mode:** `pocketdroid start <name> --framed` (also `restart --framed`; GUI: **Start with frame**)
+  starts QEMU with no native window and `-vnc 127.0.0.1:<display>`. The display number is picked from
+  1..=99 by binding localhost TCP port `5900 + n`; QEMU's VNC listens on 127.0.0.1 only, without a
+  password. `runtime.json`, `status` and `--json` expose `vnc_port`. Normal **Start** keeps the native
+  QEMU window (GTK on Windows, SDL on Linux) with the chosen screen shape.
+- **GUI viewer:** the Flutter app draws a phone/tablet/desktop bezel (rounded body, side buttons, speaker,
+  punch-hole camera) around the live screen in a separate viewer page. It uses a small built-in RFB 3.8
+  client (`gui/lib/vnc.dart`) with Raw pixels, DesktopSize (QEMU starts at 640×480/1024×768 during boot
+  and switches to the Android shape), pointer/tap/drag/scroll and keyboard events. Closing the viewer
+  keeps the VM running; the instance card then shows **Show screen**.
+- **Security:** VNC binds only to 127.0.0.1, needs no password, and exists only while the framed QEMU
+  process runs. The client refuses non-RFB data and unsupported encodings with plain messages.
+- **Limits:** frame viewer was verified against real QEMU with a live VNC frame at 720×1560 and unit
+  tests for pointer/key/DesktopSize; clicking inside the framed viewer in a real desktop GUI was not
+  done yet. Keyboard sends ASCII and a few special keys. No screen rotation or custom bezel styles.
+
+## D-035 — Old Android images status and next slice (2026-12-19)
+The user wants the range 4.4–17 plus experimental 1.6–4.0. This is **not implemented yet**; the catalog
+still has LineageOS 23.2 and 24.0 only.
+- No official QEMU-ready qcow2 exists for Android 4.4–9.0 or CyanogenMod/CM-x86. Those are ISOs
+  (Android-x86 4.4-r5, 5.1, 6.0, 7.1, 8.1, 9.0; CM-x86 13.0/14.1; archived 1.6-r2, 2.2-r2, 3.2-RC2,
+  4.0-RC2 on archive.org / fosshub, with SHA-256 lists on the old fosshub page). A third-party
+  `giangnam0201/droidbox` release offers one `android-x86-7.1.qcow2` without a license; do not use it
+  without a license check.
+- Needed backend work for these entries: legacy BIOS boot (SeaBIOS, no OVMF), `-vga std` instead of
+  virtio-gpu, IDE/SATA disks, an ISO plus writable data disk, a boot/install path (live or install to
+  disk), manual setup fallback (no automatic welcome-screen automation), and version-specific GApps
+  notes. Very old 1.6–4.0 builds are experimental and may not boot or run modern tools reliably.
+- Next slice: add a catalog entry and checksum for one Android-x86 ISO, build the legacy boot path, test
+  on DELL KVM, then expand the list with the same pattern; record which ones boot.

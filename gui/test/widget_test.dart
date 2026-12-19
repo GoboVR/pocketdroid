@@ -138,13 +138,25 @@ class FakeService implements PocketdroidService {
   }
 
   @override
-  Future<InstanceInfo> start(String name, {bool headless = false}) async {
-    return _update(name, (i) => _copy(i, running: true, headless: headless));
+  Future<InstanceInfo> start(
+    String name, {
+    bool headless = false,
+    bool framed = false,
+  }) async {
+    return _update(
+      name,
+      (i) => _copy(
+        i,
+        running: true,
+        headless: headless || framed,
+        vncPort: framed ? 5901 : null,
+      ),
+    );
   }
 
   @override
   Future<void> stop(String name) async {
-    _update(name, (i) => _copy(i, running: false, paused: false));
+    _update(name, (i) => _copy(i, running: false, paused: false, vncPort: null));
   }
 
   @override
@@ -225,6 +237,7 @@ InstanceInfo _copy(
   bool? running,
   bool? paused,
   bool? headless,
+  int? vncPort,
 }) {
   return InstanceInfo(
     id: id ?? i.id,
@@ -238,6 +251,10 @@ InstanceInfo _copy(
     language: i.language,
     theme: i.theme,
     timezone: i.timezone,
+    width: i.width,
+    height: i.height,
+    dpi: i.dpi,
+    vncPort: vncPort ?? (running == false ? null : i.vncPort),
     preSetupDone: i.preSetupDone,
     running: running ?? i.running,
     paused: paused ?? i.paused,
@@ -292,7 +309,10 @@ void main() {
       find.byKey(const Key('create-timezone')),
       'Europe/Paris',
     );
-    await tester.tap(find.text('Light'));
+    final light = find.text('Light');
+    await tester.ensureVisible(light);
+    await tester.pumpAndSettle();
+    await tester.tap(light);
     await tester.pumpAndSettle();
     final submit = find.byKey(const Key('create-submit'));
     await tester.ensureVisible(submit);
@@ -307,6 +327,7 @@ void main() {
     expect(service.lastCreate!.timezone, 'Europe/Paris');
     expect(service.lastCreate!.theme, 'light');
     expect(service.lastCreate!.noSetup, isFalse);
+    expect(service.lastCreate!.display, 'desktop');
     expect(find.text('"Play" is ready.'), findsOneWidget);
     expect(
       find.text(

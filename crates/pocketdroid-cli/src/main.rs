@@ -137,10 +137,12 @@ fn run(cli: Cli) -> Result<()> {
             language,
             theme,
             timezone,
+            display,
             no_setup,
         } => {
             let (language, theme, timezone) =
                 ask_create_options(language, theme, timezone, json)?;
+            let (width, height, dpi) = pocketdroid_core::display::resolve(&display)?;
             let default_cpus = std::thread::available_parallelism()
                 .map(|n| n.get() as u32)
                 .unwrap_or(2)
@@ -156,6 +158,9 @@ fn run(cli: Cli) -> Result<()> {
                 language,
                 theme,
                 timezone,
+                width,
+                height,
+                dpi,
             };
             let mut printer = ProgressPrinter::new(json);
             let mut cfg = {
@@ -214,7 +219,11 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Setup { instance } => cmd_setup(&backend, &instance, json),
-        Cmd::Start { instance, headless } => cmd_start(&backend, &instance, headless, json),
+        Cmd::Start {
+            instance,
+            headless,
+            framed,
+        } => cmd_start(&backend, &instance, headless, framed, json),
         Cmd::Stop { instance } => {
             let cfg = resolve(&backend, &instance)?;
             backend.stop_instance(&cfg.id)?;
@@ -225,10 +234,14 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Restart { instance, headless } => {
+        Cmd::Restart {
+            instance,
+            headless,
+            framed,
+        } => {
             let cfg = resolve(&backend, &instance)?;
             backend.stop_instance(&cfg.id)?;
-            cmd_start(&backend, &cfg.id, headless, json)
+            cmd_start(&backend, &cfg.id, headless, framed, json)
         }
         Cmd::Pause { instance } => {
             let cfg = resolve(&backend, &instance)?;
@@ -350,6 +363,9 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         "language": cfg.language,
         "theme": cfg.theme,
         "timezone": cfg.timezone,
+        "width": cfg.width,
+        "height": cfg.height,
+        "dpi": cfg.dpi,
         "pre_setup_done": cfg.pre_setup_done,
         "created_at": cfg.created_at,
     });
@@ -360,6 +376,7 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         obj["adb_port"] = json!(s.adb_port);
         obj["headless"] = json!(s.headless);
         obj["accel"] = json!(s.accel);
+        obj["vnc_port"] = json!(s.vnc_port);
     }
     obj
 }
@@ -419,11 +436,17 @@ fn cmd_versions(backend: &VmBackend, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) -> Result<()> {
+fn cmd_start(
+    backend: &VmBackend,
+    instance: &str,
+    headless: bool,
+    framed: bool,
+    json: bool,
+) -> Result<()> {
     let cfg = resolve(backend, instance)?;
     // If no window was asked for and there is no desktop, run headless automatically.
     let mut headless = headless;
-    if !headless && cfg!(target_os = "linux") {
+    if !headless && !framed && cfg!(target_os = "linux") {
         let has_display = std::env::var_os("DISPLAY").is_some()
             || std::env::var_os("WAYLAND_DISPLAY").is_some();
         if !has_display {
@@ -435,12 +458,17 @@ fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) ->
             headless = true;
         }
     }
+    let mode = if framed {
+        StartMode::Framed
+    } else if headless {
+        StartMode::Headless
+    } else {
+        StartMode::Window
+    };
     let opts = StartOptions {
-        mode: if headless {
-            StartMode::Headless
-        } else {
-            StartMode::Window
-        },
+        mode,
+        width: None,
+        height: None,
     };
     let state = backend.start_instance(&cfg.id, &opts)?;
     if json {
@@ -452,8 +480,13 @@ fn cmd_start(backend: &VmBackend, instance: &str, headless: bool, json: bool) ->
         println!("ADB address: 127.0.0.1:{port}");
         println!("  Use it with: pocketdroid adb \"{}\" -- devices", cfg.name);
     }
+    if let Some(port) = state.vnc_port {
+        println!("Screen stream: 127.0.0.1:{port} (for the Pocketdroid frame window).");
+    }
     if headless {
         println!("Running in the background. First boot can take a few minutes.");
+    } else if framed {
+        println!("Android starts without a normal window. Open it in the Pocketdroid app or its frame window.");
     } else {
         println!("The Android window will open. First boot can take a few minutes.");
     }
@@ -567,6 +600,10 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             println!("Theme:     {}", cfg.theme);
             println!("Time zone: {}", cfg.timezone);
             println!(
+                "Screen:    {}x{} at {} dpi",
+                cfg.width, cfg.height, cfg.dpi
+            );
+            println!(
                 "Setup:     {}",
                 if cfg.pre_setup_done {
                     "done"
@@ -584,7 +621,13 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             if state.running {
                 println!(
                     "Mode:      {}",
-                    if state.headless == Some(true) { "background (no window)" } else { "window" }
+                    if state.vnc_port.is_some() {
+                        "frame window (screen stream)"
+                    } else if state.headless == Some(true) {
+                        "background (no window)"
+                    } else {
+                        "window"
+                    }
                 );
                 if let Some(a) = state.accel.as_deref() {
                     if a == "tcg" {

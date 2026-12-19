@@ -48,6 +48,12 @@ pub struct CreateRequest {
     pub theme: String,
     /// IANA time zone name, for example `Europe/Berlin`.
     pub timezone: String,
+    /// Screen width in pixels (see `display`).
+    pub width: u32,
+    /// Screen height in pixels.
+    pub height: u32,
+    /// Screen density in dpi.
+    pub dpi: u32,
 }
 
 impl Default for CreateRequest {
@@ -63,6 +69,9 @@ impl Default for CreateRequest {
             language: "en-US".to_string(),
             theme: "dark".to_string(),
             timezone: "UTC".to_string(),
+            width: crate::display::DEFAULT_WIDTH,
+            height: crate::display::DEFAULT_HEIGHT,
+            dpi: crate::display::DEFAULT_DPI,
         }
     }
 }
@@ -81,11 +90,28 @@ pub enum StartMode {
     Window,
     /// No window; run in the background (tray/daemon or server use).
     Headless,
+    /// No native QEMU window; serve the Android screen on localhost for the GUI device frame.
+    Framed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StartOptions {
     pub mode: StartMode,
+    /// Optional guest screen size for this start (automatic setup runs at 1280x800).
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+impl Default for StartOptions {
+    fn default() -> Self {
+        Self {
+            mode: StartMode::Window,
+            width: None,
+            height: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +125,8 @@ pub struct InstanceState {
     pub headless: Option<bool>,
     /// Accelerator in use (`kvm`, `whpx`, `hvf`, `tcg`).
     pub accel: Option<String>,
+    /// Localhost port of the screen stream in framed mode.
+    pub vnc_port: Option<u16>,
 }
 
 impl InstanceState {
@@ -111,6 +139,7 @@ impl InstanceState {
             qmp_port: None,
             headless: None,
             accel: None,
+            vnc_port: None,
         }
     }
 }

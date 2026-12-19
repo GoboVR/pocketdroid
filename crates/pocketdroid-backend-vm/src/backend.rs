@@ -12,6 +12,7 @@ use pocketdroid_core::backend::{
     StartMode, StartOptions, VersionInfo,
 };
 use pocketdroid_core::config::Store;
+use pocketdroid_core::display;
 use pocketdroid_core::download::{download, DownloadSpec};
 use pocketdroid_core::error::{PdError, Result};
 use pocketdroid_core::instance::{
@@ -262,6 +263,20 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Reserve a free localhost VNC display number (QEMU uses port 5900 + number).
+fn allocate_vnc_display() -> Result<u16> {
+    for display in 1u16..=99 {
+        if TcpListener::bind(("127.0.0.1", 5900 + display)).is_ok() {
+            return Ok(display);
+        }
+    }
+    Err(PdError::new(
+        "port_alloc",
+        "Pocketdroid could not find a free local screen port for the frame window.",
+    )
+    .with_fix("Close other Android screen windows and try again."))
 }
 
 fn allocate_ports() -> Result<(u16, u16, u16)> {
@@ -561,6 +576,16 @@ impl Backend for VmBackend {
             req.timezone.trim().to_string()
         };
         validate_timezone(&timezone)?;
+        let (width, height, dpi) = if req.width == 0 || req.height == 0 || req.dpi == 0 {
+            (
+                display::DEFAULT_WIDTH,
+                display::DEFAULT_HEIGHT,
+                display::DEFAULT_DPI,
+            )
+        } else {
+            (req.width, req.height, req.dpi)
+        };
+        display::validate_display(width, height, dpi)?;
 
         let base = self.ensure_image(asset, progress)?;
 
@@ -572,6 +597,9 @@ impl Backend for VmBackend {
             req.ram_mb,
             req.storage_gb,
         )?;
+        cfg.width = width;
+        cfg.height = height;
+        cfg.dpi = dpi;
         cfg.gpu_mode = gpu_mode.to_string();
         cfg.language = language;
         cfg.theme = theme;
@@ -673,7 +701,19 @@ impl Backend for VmBackend {
         })?;
         let accel = self.accel_for(&cfg.arch)?;
         let headless = opts.mode == StartMode::Headless;
-        if !headless && cfg!(target_os = "linux") {
+        let framed = opts.mode == StartMode::Framed;
+        // Automatic setup always runs at the tested 1280x800 layout. Normal starts use the
+        // screen shape chosen at creation.
+        let (disp_w, disp_h) = match (opts.width, opts.height) {
+            (Some(w), Some(h)) => (w, h),
+            _ => (cfg.width, cfg.height),
+        };
+        let disp_w = if disp_w == 0 { display::DEFAULT_WIDTH } else { disp_w };
+        let disp_h = if disp_h == 0 { display::DEFAULT_HEIGHT } else { disp_h };
+        let disp_dpi = if cfg.dpi == 0 { display::DEFAULT_DPI } else { cfg.dpi };
+        display::validate_display(disp_w, disp_h, disp_dpi)?;
+        let vnc_display = if framed { Some(allocate_vnc_display()?) } else { None };
+        if opts.mode == StartMode::Window && cfg!(target_os = "linux") {
             let has_display = std::env::var_os("DISPLAY").is_some()
                 || std::env::var_os("WAYLAND_DISPLAY").is_some();
             if !has_display {
@@ -717,7 +757,10 @@ impl Backend for VmBackend {
             adb_port,
             fastboot_port,
             qmp_port,
-            headless,
+            headless: headless || framed,
+            width: disp_w,
+            height: disp_h,
+            vnc_display,
             gpu: GpuMode::parse(&cfg.gpu_mode),
             gtk_window,
             serial_log,
@@ -808,15 +851,17 @@ impl Backend for VmBackend {
             pid = 0;
         }
 
+        let vnc_port = vnc_display.map(|d| 5900 + d);
         let info = RuntimeInfo {
             pid,
             marker,
             adb_port,
             fastboot_port,
             qmp_port,
-            headless,
+            headless: headless || framed,
             started_at: now_unix(),
             accel: spec.accel.clone(),
+            vnc_port,
         };
         runtime::write_runtime(&self.store, id, &info)?;
         Ok(InstanceState {
@@ -825,8 +870,9 @@ impl Backend for VmBackend {
             pid: Some(pid),
             adb_port: Some(adb_port),
             qmp_port: Some(qmp_port),
-            headless: Some(headless),
+            headless: Some(headless || framed),
             accel: Some(spec.accel.clone()),
+            vnc_port,
         })
     }
 
@@ -897,6 +943,7 @@ impl Backend for VmBackend {
                     qmp_port: Some(r.qmp_port),
                     headless: Some(r.headless),
                     accel: if r.accel.is_empty() { None } else { Some(r.accel.clone()) },
+                    vnc_port: r.vnc_port,
                 })
             }
             Some(_) => {
@@ -1017,6 +1064,8 @@ impl Backend for VmBackend {
             id,
             &StartOptions {
                 mode: StartMode::Headless,
+                width: Some(display::DEFAULT_WIDTH),
+                height: Some(display::DEFAULT_HEIGHT),
             },
         )?;
         let qmp_port = state.qmp_port.ok_or_else(|| {
@@ -1041,7 +1090,13 @@ impl Backend for VmBackend {
             let qmp = qmp.ok_or_else(|| {
                 PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
             })?;
-            let mut ui = QmpUi::new(qmp, cfg.width, cfg.height, shot_path.clone());
+            // The automatic setup runs at the tested 1280x800 layout (see start_instance).
+            let mut ui = QmpUi::new(
+                qmp,
+                display::DEFAULT_WIDTH,
+                display::DEFAULT_HEIGHT,
+                shot_path.clone(),
+            );
             let layout = presetup::UiLayout::for_version(&cfg.version_id);
             if !presetup::run_wizard(&mut ui, progress, Duration::from_secs(600), layout)? {
                 return Ok(false);
@@ -1267,6 +1322,9 @@ mod tests {
             language: "en-US".into(),
             theme: "dark".into(),
             timezone: "UTC".into(),
+            width: 1280,
+            height: 800,
+            dpi: 240,
         };
         let mut steps: Vec<String> = Vec::new();
         let mut sink = |ev: ProgressEvent| {

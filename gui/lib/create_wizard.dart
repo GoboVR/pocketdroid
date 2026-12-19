@@ -24,6 +24,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
 
   String? _versionId;
   String _androidTheme = 'dark';
+  String _display = 'desktop';
   int _cpus = 2;
   int _ramMb = 3072;
   int _storageGb = 16;
@@ -96,6 +97,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
           ramMb: _ramMb,
           storageGb: _storageGb,
           gpuMode: _gpuMode,
+          display: _display,
           noSetup: !_autoSetup,
         ),
       );
@@ -256,6 +258,46 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
                     },
                   ),
                 ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          _Section(
+            title: 'Screen shape',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<String>(
+                  key: const Key('create-display'),
+                  segments: const [
+                    ButtonSegment(
+                      value: 'phone',
+                      icon: Icon(Icons.smartphone),
+                      label: Text('Phone'),
+                    ),
+                    ButtonSegment(
+                      value: 'tablet',
+                      icon: Icon(Icons.tablet_mac),
+                      label: Text('Tablet'),
+                    ),
+                    ButtonSegment(
+                      value: 'desktop',
+                      icon: Icon(Icons.desktop_windows),
+                      label: Text('Desktop'),
+                    ),
+                  ],
+                  selected: {_display},
+                  onSelectionChanged: (s) => setState(() => _display = s.first),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _display == 'phone'
+                      ? 'Tall phone screen: 720 × 1560 at 320 dpi. You can also start it inside a phone frame.'
+                      : _display == 'tablet'
+                      ? 'Tablet screen: 1200 × 1920 at 240 dpi. You can also start it inside a tablet frame.'
+                      : 'Wide desktop screen: 1280 × 800 at 240 dpi.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ],
             ),
           ),

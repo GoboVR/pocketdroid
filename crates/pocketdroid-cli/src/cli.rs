@@ -63,6 +63,9 @@ pub enum Cmd {
         /// Time zone name, for example Europe/Berlin (default: this PC's time zone)
         #[arg(long)]
         timezone: Option<String>,
+        /// Screen shape: desktop (wide), phone, tablet, or WIDTHxHEIGHT@DPI
+        #[arg(long, default_value = "desktop")]
+        display: String,
         /// Skip the automatic first-run setup (finish the Android welcome screen yourself)
         #[arg(long)]
         no_setup: bool,
@@ -78,6 +81,9 @@ pub enum Cmd {
         /// Run without showing the Android window (background mode)
         #[arg(long)]
         headless: bool,
+        /// Serve the screen on localhost for the Pocketdroid device frame (used by the GUI)
+        #[arg(long)]
+        framed: bool,
     },
 
     /// Stop an Android instance (asks Android to shut down, then stops it)
@@ -88,6 +94,8 @@ pub enum Cmd {
         instance: String,
         #[arg(long)]
         headless: bool,
+        #[arg(long)]
+        framed: bool,
     },
 
     /// Pause a running instance (freezes it for now)

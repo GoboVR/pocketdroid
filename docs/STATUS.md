@@ -399,7 +399,7 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   (2026-12-19).
 - GUI work and docs in this phase are committed and pushed to `origin/main` (`3434ba2`, 2026-12-19).
 
-## Phase 4 — One-click installers, QEMU setup and reusable ready image (started, 2026-12-19)
+## Phase 4 — One-click installers, QEMU setup and reusable ready image (done, 2026-12-19)
 User instruction: start the next stage with the one-click installer and QEMU dependency handling, then the
 reusable clean set-up image idea (D-031, D-032). The Android version range answer is recorded in D-033.
 
@@ -453,9 +453,26 @@ reusable clean set-up image idea (D-031, D-032). The Android version range answe
   installed the app + uninstaller and added the test folder to the user PATH, `--version` ran; silent uninstall
   removed the folder and the PATH entry (user PATH matched the state before the test).
 
+### Release published (2026-12-19)
+- Phase 4 committed and pushed to `origin/main` as `8078a1a`.
+- Built release assets from `8078a1a` on DELL and ROG and published GitHub release `v0.1.0` (latest)
+  with notes: `pocketdroid-linux-x86_64.tar.gz` (10,909,513 bytes, SHA-256
+  `d64b6669760ab67510e751169cb66c45884d636c4622448259794cc13779bb5c`) + `.sha256`,
+  `pocketdroid-windows-x64.zip` (12,830,857 bytes, SHA-256
+  `069a98f4c3eb64617e61866734db9ea042328008a2d10eaa94328fbfb3cd1640`) + `.sha256`, and
+  `Pocketdroid-Setup.exe` (11,233,205 bytes, SHA-256
+  `ccd88ee5044435a25ff1061df222237081db9858aefe49ecb202b39d99d8a41a`).
+- All default URLs returned HTTP 200 (`releases/latest/download/<asset>` for the 5 assets, plus raw
+  `installers/linux/install.sh` and `installers/windows/install.cmd`).
+- Default Linux one-line install on DELL in a test HOME:
+  `curl -fsSL https://raw.githubusercontent.com/GoboVR/pocketdroid/main/installers/linux/install.sh | sh -s -- --no-qemu`
+  installed `pocketdroid 0.1.0` and created the symlinks and desktop entry. The default Windows
+  `Pocketdroid-Setup.exe` link was only checked with HTTP 200; the Setup.exe itself was tested from the
+  local build earlier, not downloaded from the release link again.
+
 ### Known limits after Phase 4 (so far)
-- No GitHub release yet: the default installer URLs need release assets with the names above; nothing was
-  pushed or published in this step.
+- The published `v0.1.0` assets contain commit `8078a1a` only; Phase 5 (screen shapes/frame viewer) below
+  is not in that release.
 - The Windows Setup.exe is unsigned (D-021). Shortcut creation and PATH changes in `install.ps1`, the Inno
   Start Menu shortcut and the Inno QEMU task were not exercised (silent test used `/TASKS=` and `-NoPath`).
 - A real admin QEMU install (sudo/pkexec/winget) was not run; dry-run, fake-sudo and installer prompts were
@@ -466,10 +483,58 @@ reusable clean set-up image idea (D-031, D-032). The Android version range answe
 - Old Android versions (4.4–9.0, CM-x86, Android-x86) are planned in D-033 but not added yet; macOS is still
   untested; Apps/Add-ons/tray/notifications/FRB remain later work.
 
+## Phase 5 — Screen shapes and device frame viewer (built, 2026-12-19; committed locally, not pushed)
+User idea: phone/tablet/desktop window sizes and a phone/tablet border like Android Studio. Full design in
+D-034.
+
+### What was added
+- `pocketdroid-core/src/display.rs`: screen presets `desktop` 1280×800 @ 240 dpi, `phone` 720×1560 @
+  320 dpi, `tablet` 1200×1920 @ 240 dpi, custom `WIDTHxHEIGHT@DPI` parsing and validation.
+- `width`/`height`/`dpi` are stored in `instance.toml`; `create --display <shape>` (CLI) and a **Screen
+  shape** selector in the GUI create wizard.
+- QEMU gets `virtio-gpu-pci,xres=W,yres=H` (or `virtio-gpu-gl-pci,...` in hardware mode). Automatic setup
+  still runs at 1280×800; after USB debugging is on, `wm size WxH` and `wm density DPI` are applied with
+  adb and verified (only if not 1280×800 @ 240).
+- Framed mode (`start --framed`, `restart --framed`, GUI **Start with frame**): QEMU runs with
+  `-display none -vnc 127.0.0.1:<display>`; display number chosen from 1..=99 by binding port
+  `5900+n`; `vnc_port` stored in `runtime.json` and JSON/status output.
+- GUI `DeviceViewerPage` draws a phone/tablet/desktop bezel around the live screen using the new
+  `gui/lib/vnc.dart` RFB 3.8 client (Raw, DesktopSize, pointer/tap/drag/scroll, keyboard). Closing the
+  viewer keeps the VM running; the card shows **Show screen**.
+- Fixed during tests: automatic setup used the instance width/height for QMP click mapping while the
+  setup screen runs at 1280×800; it now maps clicks with 1280×800. VNC client now reads signed encodings
+  and handles QEMU DesktopSize updates (QEMU starts at 640×480/1024×768 during boot and switches to the
+  Android shape).
+
+### Tests (2026-12-19)
+- Rust: `cargo test --workspace` passed locally (17 core + 21 backend tests); DELL and ROG: `cargo test
+  --workspace` passed (includes new display/qemu tests) and release CLI built.
+- Flutter: `flutter analyze --no-pub` clean and `flutter test` (20 passed, 3 skipped) on DELL and ROG;
+  `flutter build linux --release` on DELL and `flutter build windows --release` on ROG passed.
+- DELL phone E2E (LineageOS 24.0, KVM, extracted QEMU display modules): fixed automatic setup on
+  `PhoneAuto` (`--display phone`) finished (`Setup: done`, ready image saved); after a framed start Android
+  booted (`Booted: yes`), `wm size` reported `Physical size: 720x1560` and `wm density` reported
+  `Override density: 320`; `status` shows `Screen: 720x1560 at 320 dpi` and `Mode: frame window (screen
+  stream)`.
+- Live VNC test against framed QEMU on DELL: received and converted a 720×1560 frame (34,940 non-black
+  pixels) through `VncClient`, including the boot-time DesktopSize changes; test passed. Pointer/key
+  messages are covered by the fake-server unit test. After stop no QEMU process was left.
+- Not tested: clicking through the framed viewer in a real desktop GUI (bezel/keyboard/tap visually),
+  phone/tablet shape in native window mode on a desktop, framed mode on Windows at runtime (ROG build and
+  unit tests passed, no VM boot), and old Android images (D-035).
+
+### Known limits after Phase 5
+- Old Android images (4.4–9.0, CM-x86, experimental 1.6–4.0) are still not added; catalog has LineageOS
+  23.2 and 24.0 only (D-033, D-035).
+- The frame viewer was verified with real frames and unit tests, not clicked through in the real GUI; the
+  bezel look was not checked on screen.
+- `v0.1.0` release assets do not include this phase yet; commit is local only.
+- Remaining later work: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge
+  (D-029), macOS build/test, GPU acceleration (D-028), real admin QEMU install test.
+
 ## Next
-- Phase 4 work (installers, QEMU setup, ready image) is done in the working tree and committed locally as a
-  Phase 4 commit; push and publish the GitHub release assets later when asked.
-- Continue the next stage: Apps/Add-ons pages in the GUI, tray/notifications/per-app windows, flutter_rust_bridge
-  (D-029), then old Android images (D-033), macOS build/test and GPU acceleration (D-028).
-- Optional: test the automatic pre-setup and ready image on more images (arm64, 23.2 on Windows) and screen
-  sizes when needed; install `qemu-desktop` on the DELL.
+- Review, commit (and push when the user asks) Phase 5 screen shapes/frame viewer; then build new release
+  assets so `v0.1.0` gets the new feature (or publish `v0.1.1`).
+- Start old Android images per D-035: legacy BIOS/Android-x86 ISO backend, one tested catalog entry first.
+- Continue Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), macOS
+  build/test and GPU acceleration (D-028).

@@ -18,22 +18,27 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phases 1–3 (Rust core, CLI, QEMU backend on Windows/Linux, automatic pre-setup, Flutter desktop
-> GUI) are done. Phase 4 (one-click installers, QEMU setup, reusable ready image) is built and tested on
-> Linux and Windows (2026-12-19); no GitHub release is published yet.**
-> Tested on Linux (KVM) and on a Windows 11 handheld (WHPX); the GUI release, the installers and the ready
-> image were tested on the ROG and on the DELL. The macOS GUI build is not tested yet. Apps, add-ons, tray,
-> notifications, old Android images (4.4–9.0) and the companion app come in later phases. See
+> **Status: Phases 1–4 (Rust core, CLI, QEMU backend on Windows/Linux, automatic pre-setup, Flutter desktop
+> GUI, one-click installers, QEMU setup, reusable ready image) are done. GitHub release `v0.1.0` is published
+> (2026-12-19) with the Linux and Windows installers.**
+> Screen shapes (desktop/phone/tablet) and a phone/tablet frame window are built and tested in the working
+> tree (2026-12-19, Phase 5); they are not in `v0.1.0` yet. Tested on Linux (KVM) and on a Windows 11
+> handheld (WHPX). The macOS GUI build is not tested yet. Apps, add-ons, tray, notifications, old Android
+> images (4.4–9.0, experimental 1.6–4.0) and the companion app come in later phases. See
 > [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## Install
 
-**Windows 11** (unsigned; see the SmartScreen note above): run `Pocketdroid-Setup.exe` from the release, or
-double-click `install.cmd` for the script installer. Both put the Flutter app and the `pocketdroid` command
-in your user folder (`%LOCALAPPDATA%\Programs\Pocketdroid`), add the folder to your PATH, and install QEMU
-with winget when it is missing (the Inno Setup installer runs `pocketdroid install-qemu` as a checked task;
-the Start Menu shortcut is optional and off by default). The script installer also supports
-`-From <file-or-url>`, `-Shortcuts`, `-NoQemu`, `-NoPath`, `-Uninstall` and `-Purge`.
+**Windows 11** (unsigned; see the SmartScreen note above): download and run
+[`Pocketdroid-Setup.exe`](https://github.com/GoboVR/pocketdroid/releases/latest/download/Pocketdroid-Setup.exe)
+from the release. For the script installer, download
+[`install.cmd`](https://raw.githubusercontent.com/GoboVR/pocketdroid/main/installers/windows/install.cmd)
+and double-click it (or run `install.cmd -From <file-or-url>`). Both put the Flutter app and the
+`pocketdroid` command in your user folder (`%LOCALAPPDATA%\Programs\Pocketdroid`), add the folder to your
+PATH, and install QEMU with winget when it is missing (the Inno Setup installer runs
+`pocketdroid install-qemu` as a checked task; the Start Menu shortcut is optional and off by default). The
+script installer also supports `-From <file-or-url>`, `-Shortcuts`, `-NoQemu`, `-NoPath`, `-Uninstall` and
+`-Purge`.
 
 **Linux** — one line in a terminal:
 
@@ -52,19 +57,22 @@ right command for this PC: winget on Windows, Homebrew on macOS, or the Linux pa
 dnf or zypper) with sudo or pkexec. `pocketdroid doctor` checks the PC and points to it when QEMU is missing or
 incomplete.
 
-**Release assets:** the default download links need GitHub release assets named
+**Release assets:** release `v0.1.0` has the default download names
 `pocketdroid-linux-x86_64.tar.gz` (+ `.sha256`), `pocketdroid-windows-x64.zip` (+ `.sha256`) and
-`Pocketdroid-Setup.exe`. No release is published yet. Build them with `installers/linux/build-bundle.sh`,
-`installers/windows/build-bundle.ps1` and Inno Setup (`installers/windows/pocketdroid.iss`).
+`Pocketdroid-Setup.exe`, so the links above work. Build new assets with
+`installers/linux/build-bundle.sh`, `installers/windows/build-bundle.ps1` and Inno Setup
+(`installers/windows/pocketdroid.iss`).
 
 ## First run
 
-When you create an instance, Pocketdroid asks three questions (or takes them as flags):
+When you create an instance, Pocketdroid asks four questions (or takes them as flags):
 
 - **Language**, for example `en-US` or `de-DE` (default `en-US`).
 - **Theme**: `dark` or `light` (default `dark`).
 - **Time zone**, an IANA name such as `Europe/Berlin` or `UTC` (default: this PC's time zone on Linux/macOS,
   otherwise `UTC`).
+- **Screen shape**: `desktop` 1280×800 @ 240 dpi (default), `phone` 720×1560 @ 320 dpi or `tablet`
+  1200×1920 @ 240 dpi. CLI: `--display phone|tablet|desktop` or a custom `WIDTHxHEIGHT@DPI`.
 
 `pocketdroid create` then sets up Android for you, without a window and without taps (this takes a few
 minutes on the first boot): it starts Android once, finishes the LineageOS welcome screen through QEMU's
@@ -94,8 +102,10 @@ If the automatic setup cannot match the Android screen (for example a different 
   setup completely and you do the steps above by hand.
 
 The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800) on Windows and Linux, and on LineageOS
-23.2 (x86_64, 1280x800) on Linux. Other LineageOS versions, arm64 images and other screen sizes may need an
-update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
+23.2 (x86_64, 1280x800) on Linux. The automatic setup always runs at 1280×800; for a phone or tablet
+instance it then sets the chosen size and density with `adb shell wm size` and `wm density` (tested with
+phone 720×1560 @ 320 dpi on Linux). Other LineageOS versions and arm64 images may need an update (D-026,
+D-034 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 After a setup finishes, Pocketdroid keeps a clean **ready image** of that new Android (no apps, no personal
 data) in the local image cache. New instances with the same LineageOS image, screen size/DPI, language,
@@ -119,11 +129,17 @@ another automatic setup. A different image or setting misses the cache and runs 
 The Flutter desktop app lives in `gui/`. It uses the same `pocketdroid` CLI through `--json` (D-029), so keep
 the `pocketdroid` binary next to the app or set `POCKETDROID_CLI`.
 
-The first GUI shell:
+The GUI shell:
 - Lists Android instances and creates one with a wizard (name, LineageOS version, language, dark/light look,
-  time zone, automatic setup). Simple mode hides CPU, RAM, storage, architecture and GPU choices.
-- Starts (window or background), stops, pauses and resumes instances; renames, copies or deletes them (with a
-  confirm prompt); finishes setup for an unfinished instance.
+  time zone, screen shape, automatic setup). Simple mode hides CPU, RAM, storage, architecture and GPU
+  choices.
+- Starts (window, background or **Start with frame**), stops, pauses and resumes instances; renames, copies
+  or deletes them (with a confirm prompt); finishes setup for an unfinished instance.
+- **Start with frame** runs the VM without a QEMU window and opens a phone/tablet/desktop frame with the live
+  Android screen inside, like Android Studio's device frame (tap, drag, scroll and type in it). Closing the
+  frame keeps Android running; **Show screen** reopens it. It needs the new Phase 5 build and is not in
+  `v0.1.0` yet. From the CLI: `pocketdroid start "<name>" --framed` (the screen stream listens on
+  127.0.0.1 only).
 - **Check PC** shows doctor checks with fix steps. **Settings** has theme, simple mode, large text and the data
   folder. **Help** explains the first run and the limits.
 
@@ -144,8 +160,12 @@ uses QEMU's GTK display because an SDL window can freeze the VM when another win
 fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18). See `docs/STATUS.md`.
 
 Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
-to the LineageOS welcome screen. macOS (`flutter build macos`) is generated but not tested yet. Apps,
-add-ons, tray and notifications are not in this shell yet (installers are separate, see Install above).
+to the LineageOS welcome screen. Phase 5 added the screen shape selector and the framed device viewer; the
+live VNC frame (720×1560) and phone automatic setup were verified on the DELL, and the Linux/Windows release
+builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. macOS
+(`flutter build macos`) is generated but not tested yet. Apps, add-ons, tray and notifications are not in
+this shell yet (installers are separate, see Install above). Old Android images (4.4–9.0, experimental
+1.6–4.0) are still planned, not included.
 
 ## Plan in one minute
 
