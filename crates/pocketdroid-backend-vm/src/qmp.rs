@@ -212,7 +212,16 @@ impl Qmp {
 
     /// Press and release one key by QEMU qcode name (for example `power` or `ret`).
     pub fn send_key(&mut self, qcode: &str) -> Result<()> {
-        let args = json!({"keys": [{"type": "qcode", "data": qcode}]});
+        self.send_keys(&[qcode])
+    }
+
+    /// Press and release a key combination at the same time (for example `["shift", "w"]`).
+    pub fn send_keys(&mut self, qcodes: &[&str]) -> Result<()> {
+        let keys: Vec<Value> = qcodes
+            .iter()
+            .map(|k| json!({"type": "qcode", "data": k}))
+            .collect();
+        let args = json!({"keys": keys});
         self.execute("send-key", Some(args)).map(|_| ())
     }
 }

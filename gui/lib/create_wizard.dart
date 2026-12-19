@@ -210,7 +210,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'LineageOS version',
+                  'Android version',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 8),
@@ -627,9 +627,28 @@ class _VersionTile extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          'LineageOS ${version.lineage} (Android ${version.android})',
+                          version.label,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
+                        if (version.experimental)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.errorContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              'Experimental',
+                              style: TextStyle(
+                                color: scheme.onErrorContainer,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         if (version.recommended)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -705,7 +724,7 @@ class _ProgressView extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
               child: const Text(
-                'Pocketdroid downloads LineageOS if needed (about 1.2 GB on first use), finishes the Android welcome screen, turns on USB debugging and applies your choices. This can take several minutes. Keep this window open.',
+                'Pocketdroid downloads the Android image if needed (about 0.06 to 1.2 GB on first use), sets it up or installs it to the virtual disk, and applies your choices. This can take several minutes. Keep this window open.',
                 textAlign: TextAlign.center,
               ),
             ),

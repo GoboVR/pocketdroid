@@ -4,20 +4,40 @@
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
 
-/// One LineageOS version offered by a backend.
+/// One Android version offered by a backend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionInfo {
     pub id: String,
+    /// Product family: `LineageOS`, `Android-x86` or `CM-x86`.
+    #[serde(default = "default_family")]
+    pub family: String,
     pub lineage: String,
     pub android: String,
     pub arch: String,
     pub label: String,
     pub recommended: bool,
+    /// Very old builds that may not boot or run well.
+    #[serde(default)]
+    pub experimental: bool,
     pub notes: Vec<String>,
     /// Download size in MB (the image is downloaded when first needed).
     pub size_mb: u64,
     pub source: String,
     pub license: String,
+    /// `disk` (UEFI VM image) or `iso` (legacy BIOS ISO install).
+    #[serde(default = "default_disk_kind")]
+    pub kind: String,
+    /// True when Pocketdroid can finish Android's first-run setup for this image.
+    #[serde(default)]
+    pub automatic_setup: bool,
+}
+
+fn default_family() -> String {
+    "LineageOS".to_string()
+}
+
+fn default_disk_kind() -> String {
+    "disk".to_string()
 }
 
 /// Result of one host check (for `doctor` and the GUI check page).

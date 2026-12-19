@@ -22,9 +22,11 @@ link and use without a terminal.
 > GUI, one-click installers, QEMU setup, reusable ready image) are done. GitHub release `v0.1.0` is published
 > (2026-12-19) with the Linux and Windows installers.**
 > Screen shapes (desktop/phone/tablet) and a phone/tablet frame window are built and tested in the working
-> tree (2026-12-19, Phase 5); they are not in `v0.1.0` yet. Tested on Linux (KVM) and on a Windows 11
-> handheld (WHPX). The macOS GUI build is not tested yet. Apps, add-ons, tray, notifications, old Android
-> images (4.4–9.0, experimental 1.6–4.0) and the companion app come in later phases. See
+> tree (2026-12-19, Phase 5); they are not in `v0.1.0` yet. Old Android images (4.4–9.0 with legacy BIOS +
+> ISO boot, CM-x86 14.1, and experimental 1.6–4.0) are also built in the working tree from 2026-12-19; the
+> automatic installer is tested on Android-x86 4.4-r5 and 9.0-r2 on Linux (KVM). Tested on Linux (KVM) and
+> on a Windows 11 handheld (WHPX). The macOS GUI build is not tested yet. Android 10–15 have no prebuilt
+> image yet; Apps, add-ons, tray, notifications and the companion app come in later phases. See
 > [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## Install
@@ -113,6 +115,16 @@ theme, time zone and storage copy the ready image and are ready right away, with
 another automatic setup. A different image or setting misses the cache and runs the normal setup once
 (D-032 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
+### Old Android images (4.4–9.0, experimental 1.6–4.0)
+Older Android versions use Android-x86 or CM-x86 ISO images with legacy BIOS boot and 800×600 graphics.
+`pocketdroid create "<name>" --version android-x86-4.4` (or `android-x86-9.0`, etc.) downloads the ISO once
+with SHA-256 check, boots the installer without a window and installs Android to the instance disk. If the
+automatic install does not match the installer screens, start the instance in a window, choose
+**Installation** in the Android-x86 boot menu and install it by hand. Old images have no automatic
+welcome-screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. The
+**Experimental** entries (Android 1.6–4.3) may not boot or run modern apps. CM-x86 13.0 is not listed (only
+SHA-1 is published), and Android 10–15 have no prebuilt image yet. Not in `v0.1.0`.
+
 ### Windows notes
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
   command to turn it on (run it as administrator, then restart Windows). Without it the VM runs very slowly.
@@ -164,8 +176,9 @@ to the LineageOS welcome screen. Phase 5 added the screen shape selector and the
 live VNC frame (720×1560) and phone automatic setup were verified on the DELL, and the Linux/Windows release
 builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. macOS
 (`flutter build macos`) is generated but not tested yet. Apps, add-ons, tray and notifications are not in
-this shell yet (installers are separate, see Install above). Old Android images (4.4–9.0, experimental
-1.6–4.0) are still planned, not included.
+this shell yet (installers are separate, see Install above). Old Android images (4.4–9.0, CM-x86 14.1 and
+experimental 1.6–4.0) are included in the working tree with the legacy BIOS + ISO path; automatic install
+was tested on Android-x86 4.4-r5 and 9.0-r2 on Linux, and the other old entries are catalog-only.
 
 ## Plan in one minute
 

@@ -48,6 +48,12 @@ pub struct LaunchSpec {
     pub serial_log: PathBuf,
     pub pid_file: PathBuf,
     pub daemonize: bool,
+    /// Old Android images: SeaBIOS (no UEFI), IDE disks, `-vga std`, no virtio GPU.
+    pub legacy_bios: bool,
+    /// ISO image for legacy BIOS boot (attached as a CD-ROM).
+    pub iso: Option<PathBuf>,
+    /// Legacy install: boot from the CD first. Normal legacy boot uses the disk first.
+    pub boot_cd: bool,
 }
 
 /// What GPU device and display backend the spec will use.
@@ -80,6 +86,9 @@ fn push_all(a: &mut Vec<String>, items: &[&str]) {
 }
 
 pub fn build_args(s: &LaunchSpec) -> Vec<String> {
+    if s.legacy_bios {
+        return build_legacy_args(s);
+    }
     let mut a: Vec<String> = Vec::new();
 
     push_all(&mut a, &["-name", &format!("pocketdroid-{}", s.marker)]);
@@ -163,6 +172,86 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
     ]);
 
     // QMP on localhost only (used for pause/resume and clean shutdown).
+    a.extend(vec![
+        "-qmp".to_string(),
+        format!("tcp:127.0.0.1:{},server=on,wait=off", s.qmp_port),
+    ]);
+    a.extend(vec![
+        "-serial".to_string(),
+        format!("file:{}", s.serial_log.display()),
+    ]);
+    if s.daemonize {
+        a.extend(vec![
+            "-pidfile".to_string(),
+            s.pid_file.display().to_string(),
+        ]);
+        push_all(&mut a, &["-daemonize"]);
+    }
+    a
+}
+
+/// Old Android-x86 / CM-x86 images (D-035): SeaBIOS (no UEFI files), i440fx `pc` machine,
+/// IDE disk and CD-ROM, standard VGA and an e1000 NIC. Android-x86 kernels have no virtio-gpu.
+fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    push_all(&mut a, &["-name", &format!("pocketdroid-{}", s.marker)]);
+    push_all(&mut a, &["-machine", "pc"]);
+    push_all(&mut a, &["-accel", &s.accel]);
+    match s.accel.as_str() {
+        "tcg" => push_all(&mut a, &["-cpu", "max"]),
+        _ => push_all(&mut a, &["-cpu", "host"]),
+    }
+    push_all(&mut a, &["-m", &s.ram_mb.to_string()]);
+    push_all(&mut a, &["-smp", &s.cpus.to_string()]);
+
+    // One IDE disk is the install target and the data disk of Android-x86.
+    a.extend(vec![
+        "-drive".to_string(),
+        format!(
+            "file={},if=ide,index=0,media=disk,format=qcow2",
+            s.userdata_disk.display()
+        ),
+    ]);
+    if let Some(iso) = &s.iso {
+        a.extend(vec![
+            "-drive".to_string(),
+            format!(
+                "file={},if=ide,index=2,media=cdrom,readonly=on",
+                iso.display()
+            ),
+        ]);
+        push_all(&mut a, &["-boot", if s.boot_cd { "order=d" } else { "order=c" }]);
+    }
+
+    // Network: only localhost ports are opened; 5555 = adb, 5554 = fastbootd.
+    a.extend(vec![
+        "-netdev".to_string(),
+        format!(
+            "user,id=net0,hostfwd=tcp:127.0.0.1:{}-:5555,hostfwd=tcp:127.0.0.1:{}-:5554",
+            s.adb_port, s.fastboot_port
+        ),
+    ]);
+    push_all(&mut a, &["-device", "e1000,netdev=net0"]);
+
+    // USB 1.1 input works on every old Android-x86 kernel.
+    push_all(&mut a, &["-usb"]);
+    push_all(&mut a, &["-device", "usb-tablet"]);
+    push_all(&mut a, &["-device", "usb-kbd"]);
+
+    // Standard VGA gives 800x600 in these old images. No virtio GPU, no OVMF.
+    push_all(&mut a, &["-vga", "std"]);
+    let vnc = s.vnc_display.is_some();
+    if s.headless || vnc {
+        push_all(&mut a, &["-display", "none"]);
+    } else if s.gtk_window {
+        push_all(&mut a, &["-display", "gtk"]);
+    } else {
+        push_all(&mut a, &["-display", "sdl,gl=off"]);
+    }
+    if let Some(d) = s.vnc_display {
+        a.extend(vec!["-vnc".to_string(), format!("127.0.0.1:{d}")]);
+    }
+
     a.extend(vec![
         "-qmp".to_string(),
         format!("tcp:127.0.0.1:{},server=on,wait=off", s.qmp_port),
@@ -451,6 +540,9 @@ mod tests {
             serial_log: PathBuf::from("/data/logs/abc-serial.log"),
             pid_file: PathBuf::from("/data/instances/abc/qemu.pid"),
             daemonize: true,
+            legacy_bios: false,
+            iso: None,
+            boot_cd: false,
         }
     }
 
@@ -520,6 +612,30 @@ mod tests {
         assert!(line.contains("-display sdl,gl=on"));
         assert_eq!(GpuMode::parse("software"), GpuMode::Software);
         assert_eq!(GpuMode::parse("nonsense"), GpuMode::Auto);
+    }
+
+    #[test]
+    fn legacy_bios_uses_pc_ide_vga_and_cdrom() {
+        let mut s = sample_spec();
+        s.legacy_bios = true;
+        s.iso = Some(PathBuf::from("/data/images/android-x86-4.4-r5.iso"));
+        s.boot_cd = true;
+        s.vnc_display = Some(55);
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-machine pc"));
+        assert!(line.contains("-vga std"));
+        assert!(!line.contains("virtio-gpu"));
+        assert!(!line.contains("pflash"));
+        assert!(!line.contains("OVMF"));
+        assert!(line.contains("if=ide,index=0,media=disk,format=qcow2"));
+        assert!(line.contains("android-x86-4.4-r5.iso,if=ide,index=2,media=cdrom,readonly=on"));
+        assert!(line.contains("-boot order=d"));
+        assert!(line.contains("-device e1000,netdev=net0"));
+        assert!(line.contains("-display none"));
+        assert!(line.contains("-vnc 127.0.0.1:55"));
+        assert!(line.contains("hostfwd=tcp:127.0.0.1:15555-:5555"));
+        s.boot_cd = false;
+        assert!(build_args(&s).join(" ").contains("-boot order=c"));
     }
 
     #[test]

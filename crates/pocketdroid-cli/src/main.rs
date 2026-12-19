@@ -205,12 +205,24 @@ fn run(cli: Cli) -> Result<()> {
                     "setup": setup_json
                 }));
             } else {
+                let label = backend
+                    .versions()
+                    .into_iter()
+                    .find(|v| v.id == cfg.version_id)
+                    .map(|v| v.label)
+                    .unwrap_or_else(|| cfg.version_id.clone());
                 println!(
-                    "Created \"{}\" (LineageOS {} / Android {}, {} cores, {} MB memory, {} GB storage).",
-                    cfg.name, cfg.version_id, cfg.arch, cfg.cpus, cfg.ram_mb, cfg.storage_gb
+                    "Created \"{}\" ({} / {}, {} cores, {} MB memory, {} GB storage).",
+                    cfg.name, label, cfg.arch, cfg.cpus, cfg.ram_mb, cfg.storage_gb
                 );
                 println!("Start it with: pocketdroid start \"{}\"", cfg.name);
-                if no_setup {
+                if cfg.media == "iso" {
+                    if no_setup {
+                        println!("Installation was skipped. Run `pocketdroid setup \"{}\"` to install it automatically, or start it in a window and use the Installation menu.", cfg.name);
+                    } else if !setup_done {
+                        println!("Automatic installation did not finish. Start it in a window and use the Android-x86 Installation menu.");
+                    }
+                } else if no_setup {
                     println!("Automatic setup was skipped. Finish the Android welcome screen once in the window, then turn on USB debugging.");
                 } else if !setup_done {
                     println!("Automatic setup did not finish. Finish the Android welcome screen once in the window, then run `pocketdroid setup \"{}\"` to try again.", cfg.name);
@@ -367,6 +379,7 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         "height": cfg.height,
         "dpi": cfg.dpi,
         "pre_setup_done": cfg.pre_setup_done,
+        "media": cfg.media,
         "created_at": cfg.created_at,
     });
     if let Some(s) = state {
@@ -420,10 +433,16 @@ fn cmd_versions(backend: &VmBackend, json: bool) -> Result<()> {
         print_json(&json!({"ok": true, "versions": versions}));
         return Ok(());
     }
-    println!("LineageOS versions Pocketdroid can run on this PC:");
+    println!("Android versions Pocketdroid can run on this PC:");
     for v in &versions {
-        let star = if v.recommended { "  (Recommended)" } else { "" };
-        println!("  {:<14} {}{}", v.id, v.label, star);
+        let star = if v.recommended {
+            "  (Recommended)"
+        } else if v.experimental {
+            "  (Experimental)"
+        } else {
+            ""
+        };
+        println!("  {:<20} {}{}", v.id, v.label, star);
         for n in &v.notes {
             println!("      - {n}");
         }
@@ -490,7 +509,15 @@ fn cmd_start(
     } else {
         println!("The Android window will open. First boot can take a few minutes.");
     }
-    if cfg.pre_setup_done {
+    if cfg.media == "iso" {
+        if !cfg.pre_setup_done {
+            println!("This old Android image opens the Android-x86 Installation menu in the window.");
+            println!("Choose Installation to install it to the virtual disk, or run `pocketdroid setup \"{}\"`.", cfg.name);
+        }
+        println!("Old Android image: finish the Android welcome screen once in the window.");
+        println!("For adb, turn on USB debugging: Settings > About phone > tap Build number 7 times,");
+        println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
+    } else if cfg.pre_setup_done {
         println!("Android is already set up. adb works after Android finishes booting.");
     } else {
         println!("On the first start, finish the Android welcome screen once in the window.");
@@ -599,18 +626,33 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             println!("Language:  {}", cfg.language);
             println!("Theme:     {}", cfg.theme);
             println!("Time zone: {}", cfg.timezone);
-            println!(
-                "Screen:    {}x{} at {} dpi",
-                cfg.width, cfg.height, cfg.dpi
-            );
-            println!(
-                "Setup:     {}",
-                if cfg.pre_setup_done {
-                    "done"
-                } else {
-                    "not finished (run `pocketdroid setup <name>`)"
-                }
-            );
+            if cfg.media == "iso" {
+                println!("Screen:    old image default (800x600 VGA)");
+            } else {
+                println!(
+                    "Screen:    {}x{} at {} dpi",
+                    cfg.width, cfg.height, cfg.dpi
+                );
+            }
+            if cfg.media == "iso" {
+                println!(
+                    "Setup:     {}",
+                    if cfg.pre_setup_done {
+                        "installed (finish the Android welcome screen in the window once)"
+                    } else {
+                        "not installed (run `pocketdroid setup <name>` or start it in a window)"
+                    }
+                );
+            } else {
+                println!(
+                    "Setup:     {}",
+                    if cfg.pre_setup_done {
+                        "done"
+                    } else {
+                        "not finished (run `pocketdroid setup <name>`)"
+                    }
+                );
+            }
             println!("State:     {}", state_label(&state));
             if let Some(pid) = state.pid {
                 println!("Process:   {pid}");

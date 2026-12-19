@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The QEMU virtual-machine backend.
 
-use crate::catalog::{self, ImageAsset};
+use crate::catalog::{self, ImageAsset, ImageKind};
 use crate::presetup::{self, QmpUi};
 use crate::qemu::{self, GpuMode, LaunchSpec};
 use crate::qmp::Qmp;
@@ -47,22 +47,62 @@ impl VmBackend {
     }
 
     fn verified_marker(&self, asset: &ImageAsset) -> PathBuf {
-        self.base_dir(asset).join("verified")
+        match asset.kind {
+            ImageKind::UefiQcow2Zip => self.base_dir(asset).join("verified"),
+            ImageKind::LegacyIso => self.image_dir(asset).join("verified"),
+        }
     }
 
-    /// True when the extracted base images are present and match the pinned checksum marker.
+    /// Path of the downloaded ISO for a legacy BIOS image.
+    pub fn iso_path(&self, asset: &ImageAsset) -> PathBuf {
+        self.image_dir(asset).join(asset.file_name)
+    }
+
+    /// True when the base image is present and matches the pinned checksum marker.
     pub fn image_ready(&self, asset: &ImageAsset) -> bool {
         let marker = self.verified_marker(asset);
         let ok = fs::read_to_string(&marker)
             .map(|s| s.lines().next().map(|l| l.trim() == asset.sha256).unwrap_or(false))
             .unwrap_or(false);
-        ok && self.base_dir(asset).join("vda.qcow2").is_file()
-            && self.base_dir(asset).join("vdb.qcow2").is_file()
-            && self.base_dir(asset).join("efi_vars.fd").is_file()
+        match asset.kind {
+            ImageKind::UefiQcow2Zip => {
+                ok && self.base_dir(asset).join("vda.qcow2").is_file()
+                    && self.base_dir(asset).join("vdb.qcow2").is_file()
+                    && self.base_dir(asset).join("efi_vars.fd").is_file()
+            }
+            ImageKind::LegacyIso => ok && self.iso_path(asset).is_file(),
+        }
     }
 
-    /// Make sure the LineageOS image is downloaded, verified and unpacked. Returns the base folder.
+    /// Make sure the image is downloaded and verified (and unpacked for LineageOS images).
+    /// Returns the base folder for LineageOS images or the image folder for ISOs.
     pub fn ensure_image(&self, asset: &ImageAsset, progress: ProgressSink) -> Result<PathBuf> {
+        if asset.kind == ImageKind::LegacyIso {
+            let img_dir = self.image_dir(asset);
+            if self.image_ready(asset) {
+                return Ok(img_dir);
+            }
+            fs::create_dir_all(&img_dir)?;
+            let iso = self.iso_path(asset);
+            let spec = DownloadSpec {
+                label: format!("{} {} (Android {}) ISO", asset.family, asset.lineage, asset.android),
+                url: asset.url.to_string(),
+                mirrors: self
+                    .store
+                    .config
+                    .mirrors
+                    .iter()
+                    .map(|m| format!("{}/{}", m.url.trim_end_matches('/'), asset.file_name))
+                    .collect(),
+                sha256: asset.sha256.to_string(),
+                size: asset.size,
+            };
+            download(&spec, &iso, progress)?;
+            fs::write(self.verified_marker(asset), format!("{}\n{}\n", asset.sha256, asset.version_id))?;
+            progress(ProgressEvent::Step("Android image is ready.".into()));
+            progress(ProgressEvent::Done);
+            return Ok(img_dir);
+        }
         let base = self.base_dir(asset);
         if self.image_ready(asset) {
             return Ok(base);
@@ -122,6 +162,165 @@ impl VmBackend {
         progress(ProgressEvent::Step("LineageOS image is ready.".into()));
         progress(ProgressEvent::Done);
         Ok(base)
+    }
+
+    /// True when the legacy disk has an Android-x86 installation on it. Checks the marker file
+    /// first, then the disk's MBR (handles a manual install done in the window).
+    fn legacy_installed(&self, id: &str) -> bool {
+        let dir = self.store.instance_dir(id);
+        if fs::read_to_string(dir.join("installed"))
+            .map(|s| s.trim() == "ok")
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let disk = dir.join("userdata.qcow2");
+        if !disk.is_file() {
+            return false;
+        }
+        let probe = dir.join(".mbr-probe");
+        let _ = fs::remove_file(&probe);
+        let ok = qemu::qemu_img_binary()
+            .ok()
+            .and_then(|bin| {
+                Command::new(bin)
+                    .args([
+                        "dd",
+                        "-f",
+                        "qcow2",
+                        "-O",
+                        "raw",
+                        &format!("if={}", disk.display()),
+                        &format!("of={}", probe.display()),
+                        "bs=512",
+                        "count=1",
+                    ])
+                    .output()
+                    .ok()
+            })
+            .map(|out| out.status.success())
+            .unwrap_or(false);
+        let mut installed = false;
+        if ok {
+            if let Ok(mbr) = fs::read(&probe) {
+                if mbr.len() >= 512 && mbr[510] == 0x55 && mbr[511] == 0xAA {
+                    // Any non-empty partition entry with a boot flag or Linux type.
+                    for i in 0..4 {
+                        let off = 446 + i * 16;
+                        let boot = mbr[off];
+                        let ptype = mbr[off + 4];
+                        if (boot == 0x80 || ptype == 0x83) && ptype != 0 {
+                            installed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(&probe);
+        if installed {
+            let _ = fs::write(dir.join("installed"), "ok\n");
+        }
+        installed
+    }
+
+    /// Setup for old Android images: install the ISO on first use, then explain the manual steps.
+    fn legacy_install_or_report(
+        &self,
+        cfg: &mut InstanceConfig,
+        progress: ProgressSink,
+    ) -> Result<SetupOutcome> {
+        if self.legacy_installed(&cfg.id) {
+            if !cfg.pre_setup_done {
+                cfg.pre_setup_done = true;
+                let _ = save_instance(&self.store, cfg);
+            }
+            return Ok(SetupOutcome {
+                done: true,
+                message: format!(
+                    "{} is installed. It is an old Android image: start it in a window and finish the Android welcome screen once.",
+                    cfg.name
+                ),
+            });
+        }
+        let result = self.auto_install_legacy(cfg, progress);
+        match result {
+            Ok(true) => {
+                let dir = self.store.instance_dir(&cfg.id);
+                let _ = fs::write(dir.join("installed"), "ok\n");
+                cfg.pre_setup_done = true;
+                cfg.updated_at = now_unix();
+                save_instance(&self.store, cfg)?;
+                Ok(SetupOutcome {
+                    done: true,
+                    message: format!(
+                        "{} is installed. It is an old Android image: start it in a window and finish the Android welcome screen once. Then turn on USB debugging in Settings > System > Developer options if you want adb.",
+                        cfg.name
+                    ),
+                })
+            }
+            Ok(false) => {
+                cfg.pre_setup_done = false;
+                cfg.updated_at = now_unix();
+                let _ = save_instance(&self.store, cfg);
+                Ok(SetupOutcome {
+                    done: false,
+                    message: format!(
+                        "Pocketdroid could not install \"{}\" automatically. Start it in a window: the Android-x86 boot menu opens. Choose Installation and install it to the virtual disk, then finish the welcome screen.",
+                        cfg.name
+                    ),
+                })
+            }
+            Err(e) => {
+                cfg.pre_setup_done = false;
+                cfg.updated_at = now_unix();
+                let _ = save_instance(&self.store, cfg);
+                Ok(SetupOutcome {
+                    done: false,
+                    message: format!(
+                        "Pocketdroid could not install \"{}\": {}. Start it in a window and use the Installation menu.",
+                        cfg.name, e.message
+                    ),
+                })
+            }
+        }
+    }
+
+    /// Automatically install a legacy Android-x86 ISO onto its disk (D-035).
+    fn auto_install_legacy(&self, cfg: &InstanceConfig, progress: ProgressSink) -> Result<bool> {
+        let state = self.start_with_boot(
+            &cfg.id,
+            &StartOptions {
+                mode: StartMode::Headless,
+                width: None,
+                height: None,
+            },
+            true,
+        )?;
+        let qmp_port = state.qmp_port.ok_or_else(|| {
+            PdError::new("vm_error", "Android started without a control port.")
+        })?;
+        let shot = self.store.logs_dir().join(format!("{}-install.ppm", cfg.id));
+        let disk = self.store.instance_dir(&cfg.id).join("userdata.qcow2");
+        let result = (|| -> Result<bool> {
+            let mut qmp = None;
+            for _ in 0..20 {
+                match Qmp::connect(qmp_port) {
+                    Ok(q) => {
+                        qmp = Some(q);
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                }
+            }
+            let mut qmp = qmp.ok_or_else(|| {
+                PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
+            })?;
+            crate::legacy::auto_install(&mut qmp, &disk, &shot, progress)
+        })();
+        let _ = fs::remove_file(&shot);
+        let _ = self.stop_instance(&cfg.id);
+        result
     }
 
     fn instance_files(&self, id: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
@@ -587,6 +786,45 @@ impl Backend for VmBackend {
         };
         display::validate_display(width, height, dpi)?;
 
+        if asset.kind == ImageKind::LegacyIso {
+            progress(ProgressEvent::Step(format!(
+                "Preparing {} {} (Android {})…",
+                asset.family, asset.lineage, asset.android
+            )));
+            self.ensure_image(asset, progress)?;
+            let mut cfg = InstanceConfig::new(
+                &req.name,
+                asset.version_id,
+                asset.arch,
+                req.cpus,
+                req.ram_mb,
+                req.storage_gb,
+            )?;
+            cfg.width = width;
+            cfg.height = height;
+            cfg.dpi = dpi;
+            cfg.gpu_mode = gpu_mode.to_string();
+            cfg.language = language;
+            cfg.theme = theme;
+            cfg.timezone = timezone;
+            cfg.media = "iso".to_string();
+            let dir = self.store.instance_dir(&cfg.id);
+            fs::create_dir_all(&dir)?;
+            let userdata = dir.join("userdata.qcow2");
+            self.run_qemu_img(&[
+                "create".into(),
+                "-f".into(),
+                "qcow2".into(),
+                userdata.display().to_string(),
+                format!("{}G", req.storage_gb),
+            ])?;
+            if let Err(e) = save_instance(&self.store, &cfg) {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+            return Ok(cfg);
+        }
+
         let base = self.ensure_image(asset, progress)?;
 
         let mut cfg = InstanceConfig::new(
@@ -670,210 +908,7 @@ impl Backend for VmBackend {
     }
 
     fn start_instance(&self, id: &str, opts: &StartOptions) -> Result<InstanceState> {
-        let cfg = load_instance_by_id(&self.store, id)?;
-        let state = self.instance_state(id)?;
-        if state.running {
-            return Err(PdError::new(
-                "already_running",
-                format!("{} is already running.", cfg.name),
-            ));
-        }
-        let asset = catalog::find_image(&cfg.version_id, &cfg.arch).ok_or_else(|| {
-            PdError::new("unsupported", "This instance uses a LineageOS version that is not in the catalog.")
-        })?;
-        if !self.image_ready(asset) {
-            return Err(PdError::new(
-                "not_found",
-                format!(
-                    "The LineageOS {} image for this instance is not in the cache anymore.",
-                    asset.lineage
-                ),
-            )
-            .with_fix("Run `pocketdroid doctor` for details, or create a new instance to download it again."));
-        }
-        let qemu_bin = qemu::qemu_binary(&cfg.arch)?;
-        let ovmf = qemu::find_ovmf(&cfg.arch).ok_or_else(|| {
-            PdError::new(
-                "firmware_missing",
-                "The UEFI firmware file that Android needs to start was not found.",
-            )
-            .with_fix("Install OVMF: sudo pacman -S edk2-ovmf (Arch/CachyOS) or sudo apt install ovmf (Debian/Ubuntu).")
-        })?;
-        let accel = self.accel_for(&cfg.arch)?;
-        let headless = opts.mode == StartMode::Headless;
-        let framed = opts.mode == StartMode::Framed;
-        // Automatic setup always runs at the tested 1280x800 layout. Normal starts use the
-        // screen shape chosen at creation.
-        let (disp_w, disp_h) = match (opts.width, opts.height) {
-            (Some(w), Some(h)) => (w, h),
-            _ => (cfg.width, cfg.height),
-        };
-        let disp_w = if disp_w == 0 { display::DEFAULT_WIDTH } else { disp_w };
-        let disp_h = if disp_h == 0 { display::DEFAULT_HEIGHT } else { disp_h };
-        let disp_dpi = if cfg.dpi == 0 { display::DEFAULT_DPI } else { cfg.dpi };
-        display::validate_display(disp_w, disp_h, disp_dpi)?;
-        let vnc_display = if framed { Some(allocate_vnc_display()?) } else { None };
-        if opts.mode == StartMode::Window && cfg!(target_os = "linux") {
-            let has_display = std::env::var_os("DISPLAY").is_some()
-                || std::env::var_os("WAYLAND_DISPLAY").is_some();
-            if !has_display {
-                return Err(PdError::new(
-                    "no_display",
-                    "There is no desktop screen to show the Android window on.",
-                )
-                .with_fix("Use `pocketdroid start <name> --headless` to run it without a window."));
-            }
-        }
-        let (adb_port, fastboot_port, qmp_port) = allocate_ports()?;
-        let (system, userdata, efi_vars, pid_file) = self.instance_files(id);
-        for (path, what) in [
-            (&system, "system disk"),
-            (&userdata, "data disk"),
-            (&efi_vars, "UEFI settings"),
-        ] {
-            if !path.is_file() {
-                return Err(PdError::new(
-                    "not_found",
-                    format!("The instance is missing its {what} ({}).", path.display()),
-                )
-                .with_fix("Delete the instance and create it again."));
-            }
-        }
-        let serial_log = self.store.logs_dir().join(format!("{id}-serial.log"));
-        let marker = id.to_string();
-        // Windows: SDL windows can wedge QEMU when another window covers them (D-030).
-        let gtk_window = !headless && cfg!(target_os = "windows") && qemu::qemu_lists(&qemu_bin, "-display", "gtk");
-        let spec = LaunchSpec {
-            qemu_bin: qemu_bin.clone(),
-            marker: marker.clone(),
-            arch: cfg.arch.clone(),
-            accel,
-            ram_mb: cfg.ram_mb,
-            cpus: cfg.cpus,
-            system_disk: system,
-            userdata_disk: userdata,
-            efi_vars,
-            ovmf_code: ovmf,
-            adb_port,
-            fastboot_port,
-            qmp_port,
-            headless: headless || framed,
-            width: disp_w,
-            height: disp_h,
-            vnc_display,
-            gpu: GpuMode::parse(&cfg.gpu_mode),
-            gtk_window,
-            serial_log,
-            pid_file: pid_file.clone(),
-            daemonize: cfg!(unix),
-        };
-        let args = qemu::build_args(&spec);
-
-        let pid: u32;
-        #[cfg(unix)]
-        {
-            let _ = fs::remove_file(&pid_file);
-            let out = Command::new(&qemu_bin)
-                .args(&args)
-                .output()
-                .map_err(|e| {
-                    PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
-                })?;
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                return Err(map_qemu_error(&stderr));
-            }
-            pid = wait_for_pidfile(&pid_file, &marker).ok_or_else(|| {
-                PdError::new("vm_error", "QEMU started but did not report its process id.")
-                    .with_details(format!("pid file: {}", pid_file.display()))
-            })?;
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let qemu_log = self.store.logs_dir().join(format!("{id}-qemu.log"));
-            let log_file = fs::File::create(&qemu_log).ok();
-            let err_file = log_file.as_ref().and_then(|f| f.try_clone().ok());
-            let mut cmd = Command::new(&qemu_bin);
-            cmd.args(&args)
-                .stdin(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            match (&log_file, &err_file) {
-                (Some(o), Some(e)) => {
-                    cmd.stdout(o.try_clone().map_err(|e| {
-                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
-                    })?);
-                    cmd.stderr(e.try_clone().map_err(|e| {
-                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
-                    })?);
-                }
-                _ => {
-                    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-                }
-            }
-            // Do not let QEMU inherit the caller's stdout/stderr pipe. Without this, a piped
-            // `pocketdroid start` waits until the VM stops.
-            let mut child = pocketdroid_core::process::spawn_isolated(&mut cmd).map_err(|e| {
-                PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
-            })?;
-            // Catch a quick failure (missing WHPX, bad path, ...) and show the real reason.
-            let start = Instant::now();
-            let mut early_exit = None;
-            while start.elapsed() < Duration::from_millis(1500) {
-                match child.try_wait() {
-                    Ok(Some(st)) => {
-                        early_exit = Some(st);
-                        break;
-                    }
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
-                }
-            }
-            if let Some(st) = early_exit {
-                drop(log_file);
-                drop(err_file);
-                let log = fs::read_to_string(&qemu_log).unwrap_or_default();
-                let _ = fs::remove_file(&qemu_log);
-                let text = if log.trim().is_empty() {
-                    format!("QEMU exited with {st} and wrote no message.")
-                } else {
-                    log
-                };
-                return Err(map_qemu_error(&text));
-            }
-            pid = child.id();
-            std::mem::forget(child);
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = &args;
-            pid = 0;
-        }
-
-        let vnc_port = vnc_display.map(|d| 5900 + d);
-        let info = RuntimeInfo {
-            pid,
-            marker,
-            adb_port,
-            fastboot_port,
-            qmp_port,
-            headless: headless || framed,
-            started_at: now_unix(),
-            accel: spec.accel.clone(),
-            vnc_port,
-        };
-        runtime::write_runtime(&self.store, id, &info)?;
-        Ok(InstanceState {
-            running: true,
-            paused: false,
-            pid: Some(pid),
-            adb_port: Some(adb_port),
-            qmp_port: Some(qmp_port),
-            headless: Some(headless || framed),
-            accel: Some(spec.accel.clone()),
-            vnc_port,
-        })
+        self.start_with_boot(id, opts, false)
     }
 
     fn stop_instance(&self, id: &str) -> Result<()> {
@@ -980,11 +1015,21 @@ impl Backend for VmBackend {
         cfg.theme = src.theme.clone();
         cfg.timezone = src.timezone.clone();
         cfg.pre_setup_done = src.pre_setup_done;
+        cfg.media = src.media.clone();
         let src_dir = self.store.instance_dir(&src.id);
         let dst_dir = self.store.instance_dir(&cfg.id);
         fs::create_dir_all(&dst_dir)?;
-        for name in ["system.qcow2", "userdata.qcow2", "efi_vars.fd"] {
-            fs::copy(src_dir.join(name), dst_dir.join(name)).map_err(|e| {
+        let names: &[&str] = if src.is_legacy_iso() {
+            &["userdata.qcow2", "installed"]
+        } else {
+            &["system.qcow2", "userdata.qcow2", "efi_vars.fd"]
+        };
+        for name in names {
+            let from = src_dir.join(name);
+            if !from.is_file() {
+                continue;
+            }
+            fs::copy(&from, dst_dir.join(name)).map_err(|e| {
                 let _ = fs::remove_dir_all(&dst_dir);
                 PdError::new("io", "The instance could not be copied. Is there enough free disk space?")
                     .with_details(e.to_string())
@@ -1033,6 +1078,9 @@ impl Backend for VmBackend {
 
     fn first_run_setup(&self, id: &str, progress: ProgressSink) -> Result<SetupOutcome> {
         let mut cfg = load_instance_by_id(&self.store, id)?;
+        if cfg.is_legacy_iso() {
+            return self.legacy_install_or_report(&mut cfg, progress);
+        }
         if cfg.pre_setup_done {
             return Ok(SetupOutcome {
                 done: true,
@@ -1178,6 +1226,226 @@ impl Backend for VmBackend {
 }
 
 impl VmBackend {
+    fn start_with_boot(&self, id: &str, opts: &StartOptions, force_cd: bool) -> Result<InstanceState> {
+        let cfg = load_instance_by_id(&self.store, id)?;
+        let state = self.instance_state(id)?;
+        if state.running {
+            return Err(PdError::new(
+                "already_running",
+                format!("{} is already running.", cfg.name),
+            ));
+        }
+        let asset = catalog::find_image(&cfg.version_id, &cfg.arch).ok_or_else(|| {
+            PdError::new("unsupported", "This instance uses an Android version that is not in the catalog.")
+        })?;
+        if !self.image_ready(asset) {
+            return Err(PdError::new(
+                "not_found",
+                format!(
+                    "The {} {} image for this instance is not in the cache anymore.",
+                    asset.family, asset.lineage
+                ),
+            )
+            .with_fix("Run `pocketdroid doctor` for details, or create a new instance to download it again."));
+        }
+        let qemu_bin = qemu::qemu_binary(&cfg.arch)?;
+        let legacy = cfg.is_legacy_iso();
+        let ovmf = if legacy {
+            PathBuf::new()
+        } else {
+            qemu::find_ovmf(&cfg.arch).ok_or_else(|| {
+                PdError::new(
+                    "firmware_missing",
+                    "The UEFI firmware file that Android needs to start was not found.",
+                )
+                .with_fix("Install OVMF: sudo pacman -S edk2-ovmf (Arch/CachyOS) or sudo apt install ovmf (Debian/Ubuntu).")
+            })?
+        };
+        let accel = self.accel_for(&cfg.arch)?;
+        let headless = opts.mode == StartMode::Headless;
+        let framed = opts.mode == StartMode::Framed;
+        // Automatic setup always runs at the tested 1280x800 layout. Normal starts use the
+        // screen shape chosen at creation.
+        let (disp_w, disp_h) = match (opts.width, opts.height) {
+            (Some(w), Some(h)) => (w, h),
+            _ => (cfg.width, cfg.height),
+        };
+        let disp_w = if disp_w == 0 { display::DEFAULT_WIDTH } else { disp_w };
+        let disp_h = if disp_h == 0 { display::DEFAULT_HEIGHT } else { disp_h };
+        let disp_dpi = if cfg.dpi == 0 { display::DEFAULT_DPI } else { cfg.dpi };
+        display::validate_display(disp_w, disp_h, disp_dpi)?;
+        let vnc_display = if framed { Some(allocate_vnc_display()?) } else { None };
+        if opts.mode == StartMode::Window && cfg!(target_os = "linux") {
+            let has_display = std::env::var_os("DISPLAY").is_some()
+                || std::env::var_os("WAYLAND_DISPLAY").is_some();
+            if !has_display {
+                return Err(PdError::new(
+                    "no_display",
+                    "There is no desktop screen to show the Android window on.",
+                )
+                .with_fix("Use `pocketdroid start <name> --headless` to run it without a window."));
+            }
+        }
+        let (adb_port, fastboot_port, qmp_port) = allocate_ports()?;
+        let (system, userdata, efi_vars, pid_file) = self.instance_files(id);
+        let mut files: Vec<(&PathBuf, &str)> = vec![(&userdata, "data disk")];
+        if legacy {
+            // The old Android-x86 image boots from the ISO until it is installed on this disk.
+        } else {
+            files.push((&system, "system disk"));
+            files.push((&efi_vars, "UEFI settings"));
+        }
+        for (path, what) in files {
+            if !path.is_file() {
+                return Err(PdError::new(
+                    "not_found",
+                    format!("The instance is missing its {what} ({}).", path.display()),
+                )
+                .with_fix("Delete the instance and create it again."));
+            }
+        }
+        let serial_log = self.store.logs_dir().join(format!("{id}-serial.log"));
+        let marker = id.to_string();
+        // Windows: SDL windows can wedge QEMU when another window covers them (D-030).
+        let gtk_window = !headless && cfg!(target_os = "windows") && qemu::qemu_lists(&qemu_bin, "-display", "gtk");
+        let boot_cd = legacy && (force_cd || !self.legacy_installed(id));
+        let spec = LaunchSpec {
+            qemu_bin: qemu_bin.clone(),
+            marker: marker.clone(),
+            arch: cfg.arch.clone(),
+            accel,
+            ram_mb: cfg.ram_mb,
+            cpus: cfg.cpus,
+            system_disk: system,
+            userdata_disk: userdata,
+            efi_vars,
+            ovmf_code: ovmf,
+            adb_port,
+            fastboot_port,
+            qmp_port,
+            headless: headless || framed,
+            width: disp_w,
+            height: disp_h,
+            vnc_display,
+            gpu: GpuMode::parse(&cfg.gpu_mode),
+            gtk_window,
+            serial_log,
+            pid_file: pid_file.clone(),
+            daemonize: cfg!(unix),
+            legacy_bios: legacy,
+            iso: if legacy { Some(self.iso_path(asset)) } else { None },
+            boot_cd,
+        };
+        let args = qemu::build_args(&spec);
+
+        let pid: u32;
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&pid_file);
+            let out = Command::new(&qemu_bin)
+                .args(&args)
+                .output()
+                .map_err(|e| {
+                    PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
+                })?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                return Err(map_qemu_error(&stderr));
+            }
+            pid = wait_for_pidfile(&pid_file, &marker).ok_or_else(|| {
+                PdError::new("vm_error", "QEMU started but did not report its process id.")
+                    .with_details(format!("pid file: {}", pid_file.display()))
+            })?;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let qemu_log = self.store.logs_dir().join(format!("{id}-qemu.log"));
+            let log_file = fs::File::create(&qemu_log).ok();
+            let err_file = log_file.as_ref().and_then(|f| f.try_clone().ok());
+            let mut cmd = Command::new(&qemu_bin);
+            cmd.args(&args)
+                .stdin(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            match (&log_file, &err_file) {
+                (Some(o), Some(e)) => {
+                    cmd.stdout(o.try_clone().map_err(|e| {
+                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
+                    })?);
+                    cmd.stderr(e.try_clone().map_err(|e| {
+                        PdError::new("io", "Pocketdroid could not write the QEMU log.").with_details(e.to_string())
+                    })?);
+                }
+                _ => {
+                    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                }
+            }
+            // Do not let QEMU inherit the caller's stdout/stderr pipe. Without this, a piped
+            // `pocketdroid start` waits until the VM stops.
+            let mut child = pocketdroid_core::process::spawn_isolated(&mut cmd).map_err(|e| {
+                PdError::new("vm_error", "QEMU could not start.").with_details(e.to_string())
+            })?;
+            // Catch a quick failure (missing WHPX, bad path, ...) and show the real reason.
+            let start = Instant::now();
+            let mut early_exit = None;
+            while start.elapsed() < Duration::from_millis(1500) {
+                match child.try_wait() {
+                    Ok(Some(st)) => {
+                        early_exit = Some(st);
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
+            if let Some(st) = early_exit {
+                drop(log_file);
+                drop(err_file);
+                let log = fs::read_to_string(&qemu_log).unwrap_or_default();
+                let _ = fs::remove_file(&qemu_log);
+                let text = if log.trim().is_empty() {
+                    format!("QEMU exited with {st} and wrote no message.")
+                } else {
+                    log
+                };
+                return Err(map_qemu_error(&text));
+            }
+            pid = child.id();
+            std::mem::forget(child);
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = &args;
+            pid = 0;
+        }
+
+        let vnc_port = vnc_display.map(|d| 5900 + d);
+        let info = RuntimeInfo {
+            pid,
+            marker,
+            adb_port,
+            fastboot_port,
+            qmp_port,
+            headless: headless || framed,
+            started_at: now_unix(),
+            accel: spec.accel.clone(),
+            vnc_port,
+        };
+        runtime::write_runtime(&self.store, id, &info)?;
+        Ok(InstanceState {
+            running: true,
+            paused: false,
+            pid: Some(pid),
+            adb_port: Some(adb_port),
+            qmp_port: Some(qmp_port),
+            headless: Some(headless || framed),
+            accel: Some(spec.accel.clone()),
+            vnc_port,
+        })
+    }
+
+
     fn running_runtime(&self, id: &str) -> Result<RuntimeInfo> {
         let cfg = load_instance_by_id(&self.store, id)?;
         match runtime::read_runtime(&self.store, id) {

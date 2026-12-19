@@ -386,7 +386,7 @@ version-appropriate GApps.
 for 4.4–9.0. Old images need non-virtio graphics, their own GApps choice and the manual setup fallback; they
 are added later as tested catalog entries with their own notes, not in Phase 4.
 
-**Status (2026-12-19):** not added yet. See D-035 for the next slice and the source findings.
+**Status (2026-12-19):** partly done. The legacy BIOS + ISO path and the old Android-x86 / CM-x86 catalog entries are implemented in D-035; Android 10–15 still have no prebuilt image.
 
 ## D-034 — Screen shapes and device frame viewer (2026-12-19, user idea)
 The user asked for different window sizes (desktop window, phone, tablet) and a phone/tablet border
@@ -433,3 +433,42 @@ still has LineageOS 23.2 and 24.0 only.
   notes. Very old 1.6–4.0 builds are experimental and may not boot or run modern tools reliably.
 - Next slice: add a catalog entry and checksum for one Android-x86 ISO, build the legacy boot path, test
   on DELL KVM, then expand the list with the same pattern; record which ones boot.
+
+### Implemented (2026-12-19)
+- **Catalog:** LineageOS 24.0/23.2 (recommended, UEFI qcow2 zip) plus old ISO entries: Android-x86 4.4-r5
+  (32-bit), 5.1-rc1 (32-bit), 6.0-r3, 7.1-r5, 8.1-r6, 9.0-r2 (64-bit), CM-x86 14.1-r5 (Android 7.1), and
+  experimental Android-x86 4.3-20130725, 4.0-RC2 (eeepc), 3.2-RC2 (eeepc), 2.2-r2 (eeepc), 1.6-r2. Every ISO
+  has an archive.org or SourceForge URL, byte size and pinned SHA-256. Android-x86 4.4/5.1/7.1/8.1/9.0 use
+  SourceForge downloads; 6.0, CM-x86 14.1 and the experimental ISOs use archive.org. CM-x86 13.0 is not listed
+  because upstream publishes only SHA-1 for it. Android 10–15 have no prebuilt QEMU image, so the old-image
+  range stops at Android 9.0 and the UEFI LineageOS entries are 16 and 17 today.
+- **Legacy boot:** new `ImageKind::LegacyIso` and `media = "iso"` in `instance.toml`. Legacy instances use
+  `-machine pc` (SeaBIOS, no OVMF), `-vga std`, IDE disk `userdata.qcow2`, IDE CD-ROM with the ISO,
+  `-boot order=d`, e1000 NIC, USB tablet and USB keyboard. Screen text says `old image default (800x600 VGA)`.
+- **ISO cache:** `create --version <old id>` downloads the ISO once into `cache/images/<version>/<arch>/`,
+  verifies size and SHA-256 (marker `verified`), then creates the install disk.
+- **Automatic install (`legacy.rs`):** QMP `send-key` drives the Android-x86 installer: boot menu hotkey
+  `i`, Create/Modify partitions, MBR, cfdisk new primary + bootable + write, first real filesystem (ext3 on
+  4.4, ext4 on 9.0), format confirm, GRUB yes, EFI GRUB skip, read-write yes; it waits for the
+  "Congratulations" dialog and a static disk. If the screens do not match, `create` reports the manual steps
+  and leaves the instance uninstalled; manual install in a window still works.
+- **Installed state:** an `installed` marker plus an MBR probe (`qemu-img dd` of the first sector, boot flag
+  and Linux partition check). `first_run_setup` / `setup` install on first use or report the installed state;
+  `pre_setup_done` is set when installed. Old images have no welcome-screen automation.
+- **CLI / GUI:** CLI instance JSON includes `media`, `versions` marks experimental entries and prints the
+  Android version, `status` shows old-image Screen/Setup text. GUI: version label, Experimental chip,
+  Installed/Not installed chip, `Install Android` button text, old-image screen text and version names for
+  old ids.
+- **Tests (2026-12-19):** Rust `cargo test --workspace` passed on jarvis and on DELL (17 core + 24 backend
+  tests) and the release CLI built on DELL. On DELL KVM: `create OldKitKat --version android-x86-4.4`
+  downloaded the 462,422,016-byte ISO from SourceForge, verified SHA-256 `d481150d…f7c1`, auto-installed to a
+  ~1.16 GB disk; headless start booted Android 4.4.4 (`shell getprop ro.build.version.release` = `4.4.4`),
+  framed start showed `Mode: frame window (screen stream)`, `setup` reported installed, `stop` worked.
+  `create Pie7 --version android-x86-9.0` downloaded the 965,738,496-byte ISO, auto-installed to a ~1.3 GB
+  disk and headless start from disk succeeded (adb was offline on first boot; no welcome screen setup yet).
+  `clone` copied an ISO instance and `delete` removed it. Flutter `flutter analyze --no-pub` was clean and
+  20 tests passed (3 skipped) on DELL.
+- **Limits:** only Android-x86 4.4-r5 and 9.0-r2 automatic installs are tested; 5.1, 6.0, 7.1, 8.1, CM-x86
+  14.1 and experimental 1.6–4.3 remain catalog-only and may need a manual install when their screens differ.
+  Old images use 800×600, have no Google apps and no automatic setup. Windows legacy boot and macOS are
+  untested. The GUI old-image text and chips were not clicked through in a real desktop window.

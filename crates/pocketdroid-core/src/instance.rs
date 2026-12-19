@@ -41,6 +41,9 @@ pub struct InstanceConfig {
     /// True after the automatic first-run setup finished (or for older instances that were set up by hand).
     #[serde(default = "default_true")]
     pub pre_setup_done: bool,
+    /// `disk` for UEFI VM images, `iso` for legacy BIOS ISO images (old Android).
+    #[serde(default = "default_media")]
+    pub media: String,
     /// Random per-instance key for Pocketdroid Link (hex). Never logged.
     pub link_secret: String,
     pub created_at: u64,
@@ -59,7 +62,16 @@ fn default_true() -> bool {
     true
 }
 
+fn default_media() -> String {
+    "disk".to_string()
+}
+
 impl InstanceConfig {
+    /// True for old Android images that boot from a legacy BIOS ISO and install to one disk.
+    pub fn is_legacy_iso(&self) -> bool {
+        self.media == "iso"
+    }
+
     pub fn new(
         name: &str,
         version_id: &str,
@@ -92,6 +104,7 @@ impl InstanceConfig {
             theme: "dark".to_string(),
             timezone: "UTC".to_string(),
             pre_setup_done: false,
+            media: default_media(),
             link_secret,
             created_at: now,
             updated_at: now,
@@ -338,6 +351,7 @@ updated_at = 1
         assert_eq!(cfg.theme, "dark");
         assert_eq!(cfg.timezone, "UTC");
         assert!(cfg.pre_setup_done);
+        assert_eq!(cfg.media, "disk");
     }
 
     #[test]

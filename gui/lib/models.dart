@@ -24,33 +24,46 @@ class LineageVersion {
     required this.sizeMb,
     required this.source,
     required this.license,
+    this.family = 'LineageOS',
+    this.experimental = false,
+    this.kind = 'disk',
+    this.automaticSetup = true,
   });
 
   final String id;
+  final String family;
   final String lineage;
   final String android;
   final String arch;
   final String label;
   final bool recommended;
+  final bool experimental;
   final List<String> notes;
   final int sizeMb;
   final String source;
   final String license;
+  /// `disk` (UEFI VM image) or `iso` (legacy BIOS ISO install).
+  final String kind;
+  final bool automaticSetup;
 
   factory LineageVersion.fromJson(Map<String, dynamic> json) {
     return LineageVersion(
       id: json['id'] as String? ?? '',
+      family: json['family'] as String? ?? 'LineageOS',
       lineage: json['lineage'] as String? ?? '',
       android: json['android'] as String? ?? '',
       arch: json['arch'] as String? ?? '',
       label: json['label'] as String? ?? '',
       recommended: json['recommended'] as bool? ?? false,
+      experimental: json['experimental'] as bool? ?? false,
       notes: (json['notes'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(growable: false),
       sizeMb: (json['size_mb'] as num?)?.toInt() ?? 0,
       source: json['source'] as String? ?? '',
       license: json['license'] as String? ?? '',
+      kind: json['kind'] as String? ?? 'disk',
+      automaticSetup: json['automatic_setup'] as bool? ?? true,
     );
   }
 }
@@ -158,6 +171,7 @@ class InstanceInfo {
     required this.adbPort,
     required this.headless,
     required this.accel,
+    this.media = 'disk',
   });
 
   final String id;
@@ -182,6 +196,23 @@ class InstanceInfo {
   final int? adbPort;
   final bool? headless;
   final String? accel;
+  /// `disk` for normal LineageOS images, `iso` for old Android-x86 images.
+  final String media;
+
+  bool get isLegacyIso => media == 'iso';
+
+  String get versionName {
+    if (version.startsWith('lineage-')) {
+      return 'LineageOS ${version.substring('lineage-'.length)}';
+    }
+    if (version.startsWith('android-x86-')) {
+      return 'Android-x86 ${version.substring('android-x86-'.length)}';
+    }
+    if (version.startsWith('cm-x86-')) {
+      return 'CM-x86 ${version.substring('cm-x86-'.length)}';
+    }
+    return version;
+  }
 
   bool get isRunning => running;
   bool get isPaused => running && paused;
@@ -230,6 +261,7 @@ class InstanceInfo {
       adbPort: (json['adb_port'] as num?)?.toInt(),
       headless: json['headless'] as bool?,
       accel: json['accel'] as String?,
+      media: json['media'] as String? ?? 'disk',
     );
   }
 }

@@ -524,17 +524,79 @@ D-034.
   unit tests passed, no VM boot), and old Android images (D-035).
 
 ### Known limits after Phase 5
-- Old Android images (4.4–9.0, CM-x86, experimental 1.6–4.0) are still not added; catalog has LineageOS
-  23.2 and 24.0 only (D-033, D-035).
+- Old Android images (4.4–9.0, CM-x86, experimental 1.6–4.0) are added now; see the next section (D-035).
 - The frame viewer was verified with real frames and unit tests, not clicked through in the real GUI; the
   bezel look was not checked on screen.
 - `v0.1.0` release assets do not include this phase yet; commit is local only.
 - Remaining later work: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge
   (D-029), macOS build/test, GPU acceleration (D-028), real admin QEMU install test.
 
+## Old Android images — legacy BIOS + ISO (built, 2026-12-19; uncommitted)
+User instruction: add the legacy BIOS + ISO boot path and one tested Android-x86 entry on the DELL, then
+expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog sources in D-035.
+
+### What was added
+- **Catalog (`catalog.rs`):** LineageOS 24.0 and 23.2 stay recommended. Old ISO entries: Android-x86 4.4-r5
+  (32-bit), 5.1-rc1 (32-bit), 6.0-r3, 7.1-r5, 8.1-r6, 9.0-r2 (64-bit), CM-x86 14.1-r5 (Android 7.1), and
+  experimental Android-x86 4.3-20130725, 4.0-RC2 (eeepc), 3.2-RC2 (eeepc), 2.2-r2 (eeepc), 1.6-r2. Each has
+  URL, size and pinned SHA-256; experimental entries carry a flag and note. Android-x86 4.4/5.1/7.1/8.1/9.0
+  download from SourceForge; 6.0, CM-x86 14.1 and experimental entries from archive.org. CM-x86 13.0 is not
+  listed (only SHA-1 published); Android 10–15 have no prebuilt image yet.
+- **Legacy boot (`qemu.rs`, `instance.rs`, `backend.rs`):** `ImageKind::LegacyIso`, `media = "iso"` in
+  `instance.toml`, one `userdata.qcow2` install disk. QEMU args: `-machine pc` (SeaBIOS, no OVMF), `-vga std`,
+  IDE disk + IDE CD-ROM, `-boot order=d`, e1000 NIC, USB tablet and USB keyboard. Old images use the default
+  800×600 VGA screen regardless of the screen shape setting.
+- **ISO download and state:** ISO cached under `cache/images/<version>/<arch>/` and verified by size +
+  SHA-256 (`verified` marker). The `installed` marker plus an MBR probe of the first sector decides the
+  installed state. `create` runs the automatic installer on first use; `setup` installs an uninstalled old
+  instance or reports it installed; `clone` copies ISO media; `delete` removes the instance.
+- **Automatic installer (`legacy.rs`):** QMP key-driven flow for Android-x86: boot menu hotkey `i`, create
+  partition, MBR, cfdisk primary/bootable/write, first real filesystem, format confirm, GRUB yes, EFI GRUB
+  skip, read-write yes, then waits for the "Congratulations" dialog and a static disk. When the flow does
+  not match, `create` prints the manual steps and leaves the instance for manual install in a window.
+- **CLI / GUI:** CLI version list prints the Android version and marks `(Experimental)`; instance JSON has
+  `media`; status explains old-image Setup and Screen. GUI models, create wizard and instance page show
+  version labels, Experimental and Installed/Not installed chips, and `Install Android` button text.
+
+### Tests (2026-12-19)
+- Rust: `cargo test --workspace` passed on jarvis (17 core + 24 backend tests) and on DELL; release CLI built
+  on DELL.
+- DELL KVM, Android-x86 4.4-r5: `create OldKitKat --version android-x86-4.4 --cpus 2 --ram 2048 --storage 16`
+  downloaded the 462,422,016-byte ISO from SourceForge, verified SHA-256, ran the automatic installer
+  (disk ~1.16 GB, `installed` marker, `pre_setup_done = true`, `media = "iso"`). Headless `start` booted
+  Android 4.4.4, `shell … getprop ro.build.version.release` = `4.4.4`, `status` showed `Android: 4.4.4`,
+  `Screen: old image default (800x600 VGA)`, `Setup: installed (...)` and `Booted: yes`; `stop` worked;
+  `setup` on the stopped instance reported it installed; framed `start` showed `Mode: frame window (screen
+  stream)` on 127.0.0.1:5901 and `stop` worked.
+- DELL KVM, Android-x86 9.0-r2: `create Pie7 --version android-x86-9.0 --cpus 2 --ram 3072 --storage 16`
+  downloaded the 965,738,496-byte ISO, ran the automatic installer (disk ~1.3 GB) and reported it installed;
+  headless `start` from the installed disk ran (adb was offline 40 s after first boot; welcome screen not
+  finished, so Android version was not read through adb). The earlier 3 attempts on 9.0 failed in the menu,
+  cfdisk-write and dialog-detection steps; those were fixed (menu hotkey + Enter, longer partition write wait,
+  top-left blue dialog check, taller "Congratulations" box plus static disk check).
+- Clone/delete: `clone OldKitKat OldClone` copied the ISO instance and `delete OldClone --force` removed it.
+- Flutter on DELL: `flutter analyze --no-pub` clean; `flutter test --no-pub` 20 passed, 3 skipped.
+- Final clean binary (after removing temporary debug screenshots): `cargo test --workspace` and release build
+  passed on DELL; `clone OldKitKat OldClone` copied the ISO instance files and `delete OldClone --force`
+  removed it; `create Pie8 --version android-x86-9.0` (cached ISO) auto-installed on DELL again.
+
+### Known limits
+- Only Android-x86 4.4-r5 and 9.0-r2 were installed end-to-end. Android-x86 5.1-rc1, 6.0-r3, 7.1-r5, 8.1-r6,
+  CM-x86 14.1-r5 and experimental 4.3/4.0/3.2/2.2/1.6 are catalog-only (newer/older menus may differ; manual
+  install in the window is the fallback). Experimental builds may not boot.
+- Android 10–15 have no prebuilt image and CM-x86 13.0 is not listed (no published SHA-256), so the current
+  range is 4.4–9.0 old images + LineageOS 16/17.
+- Old images have no automatic welcome-screen setup, no Google apps, 800×600 graphics and a ~15 s stop when
+  Android does not answer ACPI powerdown (Pocketdroid falls back to QMP quit).
+- Windows legacy boot and macOS are untested. GUI old-image labels/chips compile, analyze and pass widget
+  tests but were not clicked through in a real desktop window.
+- `v0.1.0` does not contain Phase 5 or this old-image work; nothing is pushed or committed for it yet.
+
 ## Next
-- Review, commit (and push when the user asks) Phase 5 screen shapes/frame viewer; then build new release
-  assets so `v0.1.0` gets the new feature (or publish `v0.1.1`).
-- Start old Android images per D-035: legacy BIOS/Android-x86 ISO backend, one tested catalog entry first.
+- Review and commit this old Android images work (Phase 5 commit is already local); push and build new
+  release assets when the user asks (`v0.1.0` lacks both).
+- Test more old images on DELL (5.1-rc1, 6.0-r3, 7.1-r5, 8.1-r6, CM-x86 14.1-r5) and the experimental
+  1.6–4.3 entries; record which boot and adjust the installer if a screen differs.
+- Add prebuilt image sources for Android 10–15 when available; CM-x86 13.0 needs a published SHA-256.
 - Continue Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), macOS
   build/test and GPU acceleration (D-028).

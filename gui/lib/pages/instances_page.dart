@@ -396,7 +396,7 @@ class _InstanceCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'LineageOS ${instance.version} • ${instance.arch}',
+                        '${instance.versionName} • ${instance.arch}',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -407,7 +407,10 @@ class _InstanceCard extends StatelessWidget {
                         runSpacing: 8,
                         children: [
                           _StateChip(instance: instance),
-                          _SetupChip(done: instance.preSetupDone),
+                          _SetupChip(
+                            done: instance.preSetupDone,
+                            legacy: instance.isLegacyIso,
+                          ),
                         ],
                       ),
                     ],
@@ -452,13 +455,16 @@ class _InstanceCard extends StatelessWidget {
                 _Meta(icon: Icons.contrast, text: instance.theme),
                 _Meta(icon: Icons.schedule, text: instance.timezone),
                 _Meta(
-                  icon: instance.screenKind == 'phone'
+                  icon: instance.isLegacyIso
+                      ? Icons.desktop_windows_outlined
+                      : instance.screenKind == 'phone'
                       ? Icons.smartphone
                       : instance.screenKind == 'tablet'
                       ? Icons.tablet_mac
                       : Icons.desktop_windows,
-                  text:
-                      '${instance.screenName} ${instance.width}×${instance.height}',
+                  text: instance.isLegacyIso
+                      ? 'Old image 800×600'
+                      : '${instance.screenName} ${instance.width}×${instance.height}',
                 ),
                 if (!controller.prefs.simpleMode) ...[
                   _Meta(
@@ -530,7 +536,9 @@ class _InstanceCard extends StatelessWidget {
                     OutlinedButton.icon(
                       onPressed: blocked ? null : onSetup,
                       icon: const Icon(Icons.build_circle_outlined),
-                      label: const Text('Finish setup'),
+                      label: Text(
+                        instance.isLegacyIso ? 'Install Android' : 'Finish setup',
+                      ),
                     ),
                 ],
                 if (instance.isFramed)
@@ -610,9 +618,10 @@ class _StateChip extends StatelessWidget {
 }
 
 class _SetupChip extends StatelessWidget {
-  const _SetupChip({required this.done});
+  const _SetupChip({required this.done, this.legacy = false});
 
   final bool done;
+  final bool legacy;
 
   @override
   Widget build(BuildContext context) {
@@ -621,6 +630,9 @@ class _SetupChip extends StatelessWidget {
     final textColor = done
         ? scheme.onSecondaryContainer
         : scheme.onErrorContainer;
+    final label = legacy
+        ? (done ? 'Installed' : 'Not installed')
+        : (done ? 'Setup done' : 'Setup needed');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -628,7 +640,7 @@ class _SetupChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        done ? 'Setup done' : 'Setup needed',
+        label,
         style: TextStyle(
           color: textColor,
           fontWeight: FontWeight.w600,
