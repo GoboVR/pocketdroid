@@ -100,9 +100,10 @@ flutter build windows --release
 ```
 
 The create wizard, background start, window start, Pause/Resume, Rename/Copy/Delete, Check PC and Settings
-were tested in the Windows release on the ROG. Window mode on Windows uses QEMU's GTK display because an SDL
-window can freeze the VM when another window covers it; after that fix, a release GUI **Start** in window
-booted Android on the ROG (2026-12-18). See `docs/STATUS.md`.
+were tested in the Windows release on the ROG. Window start, Pause/Resume, Rename/Copy/Delete, Check PC and
+Settings were also clicked through in the Linux release on the DELL (2026-12-19). Window mode on Windows
+uses QEMU's GTK display because an SDL window can freeze the VM when another window covers it; after that
+fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18). See `docs/STATUS.md`.
 
 Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
 to the LineageOS welcome screen. macOS (`flutter build macos`) is generated but not tested yet. Apps,

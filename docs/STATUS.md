@@ -363,15 +363,23 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
 - Launched the release Linux GUI (`build/linux/x64/release/bundle/pocketdroid_gui`, with the `pocketdroid`
   binary next to it) in the Plasma Wayland desktop session with a test data folder and instance `GuiLinux`
   (LineageOS 24.0, `--no-setup`). The window showed the instance card and the Check PC warning, both on
-  XWayland (`GDK_BACKEND=x11`) and on native Wayland. The warning was correct: the DELL has only `qemu-base`
-  (no `virtio-gpu-pci`, no display modules); `pocketdroid doctor` showed the FAIL line with the
-  `qemu-desktop` fix step. GUI clicks were not automated on the DELL because KDE asked for permission when
-  an X11 tool injected input; the GUI controls were tested on the ROG and by widget tests.
+  XWayland (`GDK_BACKEND=x11`) and on native Wayland. Without extra QEMU modules the warning was correct: the
+  DELL has only `qemu-base` (no `virtio-gpu-pci`, no display modules); `pocketdroid doctor` showed the FAIL
+  line with the `qemu-desktop` fix step.
 - Linux window mode: with the QEMU display modules (`qemu-ui-sdl`, `qemu-ui-opengl`,
   `qemu-hw-display-virtio-gpu`, `qemu-hw-display-virtio-gpu-pci`, `sdl2_image`) extracted to a temp folder and
   pointed to by `QEMU_MODULE_DIR` and `LD_LIBRARY_PATH`, `pocketdroid start GuiLinux` opened the QEMU SDL
   window (`Mode: window`, `Speed: fast (KVM)`). QEMU CPU stayed active, the serial log passed 360 s, and the
   window reached the "Welcome to LineageOS" screen.
+- GUI controls clicked through in the release Linux GUI on the DELL (2026-12-19, after the user allowed KDE
+  input control), with the extracted QEMU modules in `QEMU_MODULE_DIR` and `LD_LIBRARY_PATH`: **Check PC**
+  opened with all checks OK and **Check again** refreshed it; **Settings**: **Larger text** on and off,
+  **Simple mode** off and on, theme **Light** and back to **Same as PC**; **Rename** changed `GuiLinux` to
+  `GuiTwo` (card and `pocketdroid list`); **Copy** added `GuiTwo copy`; **Start** (window) from the card
+  launched QEMU with `-display sdl,gl=off` (`Mode: window`, `Speed: fast (KVM)`) and the QEMU SDL window
+  showed the LineageOS boot menu; **Pause** → status `paused`, **Resume** → `running`, **Stop** → `stopped`
+  with no QEMU process left; **Delete** with the confirm dialog for both instances gave the empty state and
+  an empty `pocketdroid list`.
 - Test instance, data folder, extracted modules and temp files were removed afterwards; Flutter and CMake
   stay installed in `~/.local` on the DELL.
 
@@ -382,9 +390,11 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   Pause/Resume, Rename/Copy/Delete, Check PC and Settings were clicked through in the real release GUI on the
   ROG (2026-12-19). The **Finish setup** button was covered by widget tests, not clicked through in the real
   GUI.
-- Linux GUI builds and starts on the DELL (2026-12-19, XWayland and Wayland) and Linux window mode booted
-  to the LineageOS welcome screen. The DELL has only `qemu-base`, so its Check PC page still warns until
-  `qemu-desktop` is installed. macOS build and window mode are not tested yet (no Mac). No installers yet.
+- Linux GUI builds and starts on the DELL (2026-12-19, XWayland and Wayland); the GUI controls, Start in
+  window (QEMU `-display sdl,gl=off`, KVM) and Delete were clicked through in the release GUI, and Linux
+  window mode booted to the LineageOS welcome screen. The DELL still has only `qemu-base`, so its Check PC
+  page warns until `qemu-desktop` is installed (the test used extracted QEMU modules in a temp folder). macOS
+  build and window mode are not tested yet (no Mac). No installers yet.
 - Window-mode start on the ROG uses GTK and boots (D-030); Linux uses SDL and booted on the DELL desktop
   (2026-12-19).
 - GUI work and docs in this phase are committed and pushed to `origin/main` (`3434ba2`, 2026-12-19).
