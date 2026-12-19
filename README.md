@@ -20,9 +20,10 @@ link and use without a terminal.
 
 > **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend), Phase 2 (Windows QEMU/WHPX backend, window
 > mode), the creation-time pre-setup (D-026) and the initial Flutter desktop GUI shell (Phase 3) are done.**
-> Tested on Linux (KVM, Phase 1) and on a Windows 11 handheld (WHPX); the Windows GUI release was built and
-> launched on the ROG, while Linux and macOS GUI builds are not tested yet. Apps, add-ons, tray, notifications,
-> installers and the companion app come in later phases. See [docs/STATUS.md](docs/STATUS.md) for what works now.
+> Tested on Linux (KVM, Phase 1) and on a Windows 11 handheld (WHPX); the GUI release was built and launched
+> on the ROG and on the DELL (Linux, 2026-12-19), while the macOS GUI build is not tested yet. Apps, add-ons,
+> tray, notifications, installers and the companion app come in later phases. See
+> [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## First run
 
@@ -103,8 +104,9 @@ were tested in the Windows release on the ROG. Window mode on Windows uses QEMU'
 window can freeze the VM when another window covers it; after that fix, a release GUI **Start** in window
 booted Android on the ROG (2026-12-18). See `docs/STATUS.md`.
 
-Linux (`flutter build linux`) and macOS (`flutter build macos`) are generated but not tested yet. Apps, add-ons,
-tray, notifications and installers are not in this shell yet.
+Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
+to the LineageOS welcome screen. macOS (`flutter build macos`) is generated but not tested yet. Apps,
+add-ons, tray, notifications and installers are not in this shell yet.
 
 ## Plan in one minute
 

@@ -355,6 +355,26 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
 - `qemu-system-x86_64.exe -display help` on the ROG lists `gtk` and `sdl`. The SDL fallback path was not
   forced in a real run; the unit test `windowed_software_mode_uses_sdl_without_gl` covers it.
 
+### Linux GUI built and tested on the DELL (2026-12-19)
+- Installed Flutter 3.50.2 stable (`flutter_linux_3.50.2-stable.tar.xz`) and a portable CMake 3.31.6 in the
+  DELL user folder (`~/.local/flutter`, `~/.local/cmake`; no system packages). `cargo build --release`,
+  `flutter pub get`, `flutter analyze --no-pub`, `flutter test` (18 passed, 2 skipped) and
+  `flutter build linux --release` all passed on the DELL.
+- Launched the release Linux GUI (`build/linux/x64/release/bundle/pocketdroid_gui`, with the `pocketdroid`
+  binary next to it) in the Plasma Wayland desktop session with a test data folder and instance `GuiLinux`
+  (LineageOS 24.0, `--no-setup`). The window showed the instance card and the Check PC warning, both on
+  XWayland (`GDK_BACKEND=x11`) and on native Wayland. The warning was correct: the DELL has only `qemu-base`
+  (no `virtio-gpu-pci`, no display modules); `pocketdroid doctor` showed the FAIL line with the
+  `qemu-desktop` fix step. GUI clicks were not automated on the DELL because KDE asked for permission when
+  an X11 tool injected input; the GUI controls were tested on the ROG and by widget tests.
+- Linux window mode: with the QEMU display modules (`qemu-ui-sdl`, `qemu-ui-opengl`,
+  `qemu-hw-display-virtio-gpu`, `qemu-hw-display-virtio-gpu-pci`, `sdl2_image`) extracted to a temp folder and
+  pointed to by `QEMU_MODULE_DIR` and `LD_LIBRARY_PATH`, `pocketdroid start GuiLinux` opened the QEMU SDL
+  window (`Mode: window`, `Speed: fast (KVM)`). QEMU CPU stayed active, the serial log passed 360 s, and the
+  window reached the "Welcome to LineageOS" screen.
+- Test instance, data folder, extracted modules and temp files were removed afterwards; Flutter and CMake
+  stay installed in `~/.local` on the DELL.
+
 ### Known limits after Phase 3
 - No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
 - Full create/setup flow, background start and window start were tested end-to-end in the real Windows GUI.
@@ -362,16 +382,17 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   Pause/Resume, Rename/Copy/Delete, Check PC and Settings were clicked through in the real release GUI on the
   ROG (2026-12-19). The **Finish setup** button was covered by widget tests, not clicked through in the real
   GUI.
-- Linux and macOS builds are not tested yet (DELL is online but has no Flutter install; no Mac). No installers
-  yet.
-- Window-mode start on the ROG uses GTK and boots (D-030); Linux and macOS window start is still untested
-  in a desktop session.
+- Linux GUI builds and starts on the DELL (2026-12-19, XWayland and Wayland) and Linux window mode booted
+  to the LineageOS welcome screen. The DELL has only `qemu-base`, so its Check PC page still warns until
+  `qemu-desktop` is installed. macOS build and window mode are not tested yet (no Mac). No installers yet.
+- Window-mode start on the ROG uses GTK and boots (D-030); Linux uses SDL and booted on the DELL desktop
+  (2026-12-19).
 - GUI work and docs in this phase are committed and pushed to `origin/main` (`3434ba2`, 2026-12-19).
 
 ## Next
 - The initial Flutter GUI shell is done. Stay on GUI bug fixes; do not start the next stage yet.
-- Later: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), installers, Linux
-  GUI test on the DELL, macOS build/test.
+- Later: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), installers,
+  macOS build/test.
 - Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
   GPUs; D-028).
 - Test the automatic pre-setup on other LineageOS images (arm64, 23.2 on Windows) and screen sizes when needed.
