@@ -399,11 +399,77 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   (2026-12-19).
 - GUI work and docs in this phase are committed and pushed to `origin/main` (`3434ba2`, 2026-12-19).
 
+## Phase 4 — One-click installers, QEMU setup and reusable ready image (started, 2026-12-19)
+User instruction: start the next stage with the one-click installer and QEMU dependency handling, then the
+reusable clean set-up image idea (D-031, D-032). The Android version range answer is recorded in D-033.
+
+### What was added
+- **`pocketdroid install-qemu [--dry-run]`** checks QEMU, its desktop modules and OVMF. When something is
+  missing it runs the right command: winget (Windows), Homebrew (macOS), or the detected Linux package
+  manager (pacman: qemu-desktop + edk2-ovmf; apt-get: qemu-system-x86 + qemu-utils + ovmf; dnf: qemu-kvm +
+  qemu-ui-sdl + qemu-img + edk2-ovmf; zypper: qemu-x86 + qemu-tools + ovmf) through sudo on a terminal or
+  pkexec without one, then re-checks and reports. `--json` captures installer output so JSON stays valid.
+  Doctor fix steps and QEMU start errors now point to `pocketdroid install-qemu`.
+- **Linux installer** `installers/linux/install.sh` (+ `build-bundle.sh`): one-line `curl | sh`, checksum
+  verified, installs GUI + CLI in `~/.local/opt/pocketdroid`, symlinks `pocketdroid`/`pocketdroid-gui` in
+  `~/.local/bin`, writes an app-menu `.desktop` entry, checks QEMU/OVMF and asks before sudo; supports
+  `--from`, `--no-qemu`, `--uninstall`, `--purge`, `--prefix`.
+- **Windows installer** `installers/windows/install.ps1` + `install.cmd` + `build-bundle.ps1` + Inno Setup
+  `pocketdroid.iss`: per-user install, checksum verified, PATH entry, optional Start Menu shortcut (off by
+  default), winget QEMU install when missing; Setup.exe adds a checked `pocketdroid.exe install-qemu` task
+  when QEMU is missing and removes the PATH entry on uninstall.
+- **Reusable ready image** (D-032): after a successful automatic setup the clean set-up disks are saved under
+  `cache/images/<version>/<arch>/base/ready/<key>/` with `ready.json`; new instances with the same image
+  checksum, screen size/DPI, language, theme, time zone and storage copy it and skip first boot and setup.
+  New module `ready_image.rs` with tests; `create` and `first_run_setup` use it.
+
+### Tests (2026-12-19)
+- Rust: `cargo test --workspace` passed locally (21 backend + 15 core tests), on the DELL and on the ROG;
+  `cargo build --release -p pocketdroid-cli` passed on both. Flutter release builds passed on the DELL (Linux)
+  and the ROG (Windows).
+- DELL Linux installer in a test HOME: `build-bundle.sh --skip-cargo` made
+  `pocketdroid-linux-x86_64.tar.gz` (11 MB) + `.sha256`; `install.sh --from … --no-qemu` installed CLI + GUI,
+  symlinks and desktop entry, `pocketdroid --version` = `pocketdroid 0.1.0`; `install-qemu --dry-run` printed
+  `sudo pacman -S --needed --noconfirm qemu-desktop edk2-ovmf` and `--dry-run --json` gave valid JSON; doctor
+  showed the qemu-base FAIL with the `install-qemu` fix. Non-TTY run skipped the QEMU prompt without error;
+  with a pseudo-terminal `n` ran no sudo, `y` ran a fake sudo with that pacman command and then warned QEMU is
+  still incomplete. A bad checksum exited 1 with nothing installed; `--uninstall --purge` removed files,
+  symlinks, desktop entry and test data. With a fake sudo, `pocketdroid install-qemu` ran the step and
+  returned a plain + valid JSON `qemu_install` error after the re-check still failed.
+- DELL ready image end-to-end (KVM, LineageOS 24.0, extracted QEMU display modules from the earlier test, image
+  downloaded once): `create SeedA` ran the automatic setup and saved
+  `base/ready/28e5e772…/ready.json` + `system.qcow2`, `userdata.qcow2`, `efi_vars.fd` (key includes the base
+  image SHA-256 and settings). `create SeedB` with the same settings reused it (`pre_setup_done = true`),
+  started headless, and `shell` showed `sys.boot_completed = 1` and `secure user_setup_complete = 1`; Stop
+  worked. `create SeedC --language de-DE --theme light --timezone Europe/Berlin --no-setup` made fresh small
+  overlays and stayed `pre_setup_done = false`. `create SeedD` printed `Using the ready Android image…` and
+  `SeedD is already set up.` with `pre_setup_done = true`. No QEMU left running.
+- ROG Windows: `build-bundle.ps1 -SkipCargo` made `pocketdroid-windows-x64.zip` (12.8 MB) + `.sha256` and
+  `dist/windows/app`; `install.ps1 -From … -NoQemu -NoShortcuts -NoPath -NoLaunch` installed the files,
+  `--version` worked, `install-qemu --dry-run --json` reported `already_installed: true` with QEMU/WHPX OK;
+  the run without `-NoQemu` printed `QEMU and the UEFI firmware are ready.`; a bad checksum failed with exit
+  1; uninstall removed the install folder and (with a test LOCALAPPDATA) the data folder. Inno Setup 6.7.3
+  compiled `pocketdroid.iss` to `Pocketdroid-Setup.exe` (11.2 MB); silent install (`/VERYSILENT /TASKS= /DIR=test`)
+  installed the app + uninstaller and added the test folder to the user PATH, `--version` ran; silent uninstall
+  removed the folder and the PATH entry (user PATH matched the state before the test).
+
+### Known limits after Phase 4 (so far)
+- No GitHub release yet: the default installer URLs need release assets with the names above; nothing was
+  pushed or published in this step.
+- The Windows Setup.exe is unsigned (D-021). Shortcut creation and PATH changes in `install.ps1`, the Inno
+  Start Menu shortcut and the Inno QEMU task were not exercised (silent test used `/TASKS=` and `-NoPath`).
+- A real admin QEMU install (sudo/pkexec/winget) was not run; dry-run, fake-sudo and installer prompts were
+  tested. Real QEMU/QEMU-module changes on the DELL still need `qemu-desktop` installed.
+- Ready image reuse only matches the exact creation settings and base image checksum; each cached ready image
+  copies the clean disks (about 1.1 GB in the test), so it uses extra disk space. It contains no user apps or
+  data and stays local.
+- Old Android versions (4.4–9.0, CM-x86, Android-x86) are planned in D-033 but not added yet; macOS is still
+  untested; Apps/Add-ons/tray/notifications/FRB remain later work.
+
 ## Next
-- The initial Flutter GUI shell is done. Stay on GUI bug fixes; do not start the next stage yet.
-- Later: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), installers,
-  macOS build/test.
-- Look at GPU acceleration again in a later phase (ANGLE/EGL or software GL with QEMU on Windows, test on more
-  GPUs; D-028).
-- Test the automatic pre-setup on other LineageOS images (arm64, 23.2 on Windows) and screen sizes when needed.
-- Test the pre-setup and reused-instance retry on more images and screen sizes when needed.
+- Phase 4 work (installers, QEMU setup, ready image) is done in the working tree and committed locally as a
+  Phase 4 commit; push and publish the GitHub release assets later when asked.
+- Continue the next stage: Apps/Add-ons pages in the GUI, tray/notifications/per-app windows, flutter_rust_bridge
+  (D-029), then old Android images (D-033), macOS build/test and GPU acceleration (D-028).
+- Optional: test the automatic pre-setup and ready image on more images (arm64, 23.2 on Windows) and screen
+  sizes when needed; install `qemu-desktop` on the DELL.

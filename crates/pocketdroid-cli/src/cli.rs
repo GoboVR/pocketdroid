@@ -169,6 +169,13 @@ pub enum Cmd {
     /// Check this PC and explain what is missing in plain words
     Doctor,
 
+    /// Install QEMU and the missing virtual-machine parts for this PC (asks for your password on Linux)
+    InstallQemu {
+        /// Only show the install command; do not run it
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Show where Pocketdroid keeps its files
     Info,
 }

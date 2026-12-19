@@ -5,6 +5,7 @@ use crate::catalog::{self, ImageAsset};
 use crate::presetup::{self, QmpUi};
 use crate::qemu::{self, GpuMode, LaunchSpec};
 use crate::qmp::Qmp;
+use crate::ready_image::{self, ReadyImage};
 use crate::runtime::{self, RuntimeInfo};
 use pocketdroid_core::backend::{
     Backend, CreateRequest, HostCheck, InstanceState, ProgressEvent, ProgressSink, SetupOutcome,
@@ -331,10 +332,7 @@ impl Backend for VmBackend {
                 title: "Virtual machine engine (QEMU)".into(),
                 ok: false,
                 detail: e.message.clone(),
-                fix: Some(
-                    "Install QEMU with its desktop modules: sudo pacman -S qemu-desktop (Arch/CachyOS) or sudo apt install qemu-system-x86 (Debian/Ubuntu)."
-                        .into(),
-                ),
+                fix: Some(qemu_fix_hint()),
                 fatal: true,
             }),
         }
@@ -355,7 +353,7 @@ impl Backend for VmBackend {
                 ok: false,
                 detail: "The UEFI firmware file that Android needs to start was not found.".into(),
                 fix: Some(
-                    "Install it: sudo pacman -S edk2-ovmf (Arch/CachyOS) or sudo apt install ovmf (Debian/Ubuntu)."
+                    "Run `pocketdroid install-qemu` (it installs QEMU and the firmware), or install it: sudo pacman -S edk2-ovmf (Arch/CachyOS) or sudo apt install ovmf (Debian/Ubuntu)."
                         .into(),
                 ),
                 fatal: true,
@@ -580,6 +578,32 @@ impl Backend for VmBackend {
         cfg.timezone = timezone;
         let dir = self.store.instance_dir(&cfg.id);
         fs::create_dir_all(&dir)?;
+
+        // A clean, set-up image from an earlier instance with the same settings avoids the slow first
+        // boot and the automatic setup (D-032).
+        let ready = ReadyImage::for_instance(asset, &cfg);
+        match ready_image::install(&base, &dir, &ready) {
+            Ok(true) => {
+                progress(ProgressEvent::Step(
+                    "Using the ready Android image (automatic setup is already done)…".into(),
+                ));
+                cfg.pre_setup_done = true;
+                if let Err(e) = save_instance(&self.store, &cfg) {
+                    let _ = fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+                return Ok(cfg);
+            }
+            Ok(false) => {}
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(PdError::new(
+                    "io",
+                    "The ready Android image could not be copied. Is there enough free disk space?",
+                )
+                .with_details(e.to_string()));
+            }
+        }
 
         let (system, userdata, efi_vars, _) = self.instance_files(&cfg.id);
         self.run_qemu_img(&[
@@ -1051,6 +1075,17 @@ impl Backend for VmBackend {
                 cfg.pre_setup_done = true;
                 cfg.updated_at = now_unix();
                 save_instance(&self.store, &cfg)?;
+                // Keep the clean, set-up disks for new instances with the same settings (D-032).
+                if let Some(asset) = catalog::find_image(&cfg.version_id, &cfg.arch) {
+                    let meta = ReadyImage::for_instance(asset, &cfg);
+                    let base = self.base_dir(asset);
+                    let inst = self.store.instance_dir(&cfg.id);
+                    if ready_image::save(&base, &inst, &meta).is_ok() {
+                        progress(ProgressEvent::Step(
+                            "Saved the ready Android image for faster new Androids.".into(),
+                        ));
+                    }
+                }
                 Ok(SetupOutcome {
                     done: true,
                     message: format!(
@@ -1141,7 +1176,7 @@ fn map_qemu_error(stderr: &str) -> PdError {
     }
     if lower.contains("virtio-gpu") && (lower.contains("not a valid device") || lower.contains("not found")) {
         return PdError::new("qemu_missing", "QEMU is missing a display part that Pocketdroid needs.")
-            .with_fix("Install the QEMU desktop package: sudo pacman -S qemu-desktop (Arch/CachyOS) or sudo apt install qemu-system-x86 (Debian/Ubuntu).")
+            .with_fix(qemu_fix_hint())
             .with_details(stderr.trim().to_string());
     }
     if lower.contains("sdl") || lower.contains("could not connect to display") || lower.contains("no available video device") {
@@ -1161,11 +1196,11 @@ fn map_qemu_error(stderr: &str) -> PdError {
 
 fn qemu_fix_hint() -> String {
     if cfg!(target_os = "linux") {
-        "Install the full QEMU desktop package: sudo pacman -S qemu-desktop (Arch/CachyOS) or sudo apt install qemu-system-x86 (Debian/Ubuntu).".into()
+        "Run `pocketdroid install-qemu` (it asks for your password), or install the full QEMU desktop package yourself: sudo pacman -S qemu-desktop edk2-ovmf (Arch/CachyOS) or sudo apt install qemu-system-x86 qemu-utils ovmf (Debian/Ubuntu).".into()
     } else if cfg!(target_os = "macos") {
-        "Install QEMU with Homebrew: brew install qemu".into()
+        "Run `pocketdroid install-qemu` (uses Homebrew), or: brew install qemu".into()
     } else {
-        "Install QEMU for Windows from qemu.org, or run: winget install SoftwareFreedomConservancy.QEMU".into()
+        "Run `pocketdroid install-qemu` (uses winget), or: winget install SoftwareFreedomConservancy.QEMU".into()
     }
 }
 
@@ -1177,6 +1212,80 @@ pub fn list_with_state(backend: &VmBackend) -> Result<Vec<(InstanceConfig, Insta
         out.push((cfg, state));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog;
+    use crate::ready_image::{self, ReadyImage, READY_FILES};
+
+    #[test]
+    fn create_instance_uses_ready_image_when_settings_match() {
+        let dir = std::env::temp_dir().join(format!("pd-backend-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::open_at(dir.clone()).unwrap();
+        let asset = catalog::find_image("lineage-24.0", "x86_64").unwrap();
+        let base = store
+            .images_dir()
+            .join("lineage-24.0")
+            .join("x86_64")
+            .join("base");
+        fs::create_dir_all(&base).unwrap();
+        for (name, data) in [
+            ("vda.qcow2", "base-vda"),
+            ("vdb.qcow2", "base-vdb"),
+            ("efi_vars.fd", "base-efi"),
+        ] {
+            fs::write(base.join(name), data).unwrap();
+        }
+        fs::write(
+            base.join("verified"),
+            format!("{}\n{}\n", asset.sha256, asset.version_id),
+        )
+        .unwrap();
+        let backend = VmBackend::new(store.clone());
+
+        // Simulate an instance that finished the automatic setup and saved its ready image.
+        let src = InstanceConfig::new("Source", "lineage-24.0", "x86_64", 2, 3072, 16).unwrap();
+        let src_dir = store.instance_dir(&src.id);
+        fs::create_dir_all(&src_dir).unwrap();
+        for (i, name) in READY_FILES.iter().enumerate() {
+            fs::write(src_dir.join(name), format!("ready-{i}")).unwrap();
+        }
+        let meta = ReadyImage::for_instance(asset, &src);
+        ready_image::save(&base, &src_dir, &meta).unwrap();
+
+        // A new instance with the same creation settings copies the ready image and skips setup.
+        let req = CreateRequest {
+            name: "New".into(),
+            version_id: "lineage-24.0".into(),
+            arch: "x86_64".into(),
+            cpus: 4,
+            ram_mb: 4096,
+            storage_gb: 16,
+            gpu_mode: "auto".into(),
+            language: "en-US".into(),
+            theme: "dark".into(),
+            timezone: "UTC".into(),
+        };
+        let mut steps: Vec<String> = Vec::new();
+        let mut sink = |ev: ProgressEvent| {
+            if let ProgressEvent::Step(s) = ev {
+                steps.push(s);
+            }
+        };
+        let created = backend.create_instance(&req, &mut sink).unwrap();
+        assert!(created.pre_setup_done);
+        let dst = store.instance_dir(&created.id);
+        for (i, name) in READY_FILES.iter().enumerate() {
+            assert_eq!(
+                fs::read_to_string(dst.join(name)).unwrap(),
+                format!("ready-{i}")
+            );
+        }
+        assert!(steps.iter().any(|s| s.contains("ready Android image")));
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// Resolve an instance name, id or id prefix.

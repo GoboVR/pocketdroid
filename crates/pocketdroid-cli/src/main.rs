@@ -8,12 +8,13 @@ use cli::{Cli, Cmd};
 use pocketdroid_backend_vm::backend::{list_with_state, resolve};
 use pocketdroid_backend_vm::VmBackend;
 use pocketdroid_core::adb;
-use pocketdroid_core::backend::{Backend, CreateRequest, ProgressEvent, StartMode, StartOptions};
+use pocketdroid_core::backend::{Backend, CreateRequest, HostCheck, ProgressEvent, StartMode, StartOptions};
 use pocketdroid_core::config::Store;
 use pocketdroid_core::error::{PdError, Result};
 use pocketdroid_core::instance::{
     normalize_language, normalize_theme, validate_language, validate_theme, validate_timezone,
 };
+use pocketdroid_core::qemu_setup;
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{IsTerminal, Write};
@@ -327,6 +328,7 @@ fn run(cli: Cli) -> Result<()> {
             cmd_adb_like(&backend, &instance, AdbKind::Args(v), json)
         }
         Cmd::Doctor => cmd_doctor(&backend, json),
+        Cmd::InstallQemu { dry_run } => cmd_install_qemu(&backend, dry_run, json),
         Cmd::Info => cmd_info(&backend, json),
     }
 }
@@ -666,6 +668,77 @@ fn cmd_doctor(backend: &VmBackend, json: bool) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+fn qemu_missing(checks: &[HostCheck]) -> Vec<&HostCheck> {
+    checks
+        .iter()
+        .filter(|c| (c.id == "qemu" || c.id == "firmware") && !c.ok)
+        .collect()
+}
+
+fn cmd_install_qemu(backend: &VmBackend, dry_run: bool, json: bool) -> Result<()> {
+    let checks = backend.host_checks();
+    let missing = qemu_missing(&checks);
+    if missing.is_empty() {
+        if json {
+            print_json(&json!({
+                "ok": true,
+                "already_installed": true,
+                "command": Value::Null,
+                "checks": checks,
+            }));
+        } else {
+            println!("QEMU and the UEFI firmware are already installed. Nothing to do.");
+        }
+        return Ok(());
+    }
+    let step = qemu_setup::qemu_install_step()?;
+    if dry_run {
+        if json {
+            print_json(&json!({
+                "ok": true,
+                "dry_run": true,
+                "command": step.display(),
+                "checks": checks,
+            }));
+        } else {
+            println!("{}", step.display());
+        }
+        return Ok(());
+    }
+    if !json {
+        eprintln!("Installing QEMU and the UEFI firmware. The system may ask for your password.\n$ {}", step.display());
+    }
+    qemu_setup::run_install_step(&step, !json)?;
+    let after = backend.host_checks();
+    let still_missing = qemu_missing(&after);
+    if still_missing.is_empty() {
+        if json {
+            print_json(&json!({
+                "ok": true,
+                "installed": true,
+                "command": step.display(),
+                "checks": after,
+            }));
+        } else {
+            println!("QEMU and the UEFI firmware are ready now. Run `pocketdroid doctor` to check everything.");
+        }
+        return Ok(());
+    }
+    let details = still_missing
+        .iter()
+        .map(|c| format!("{}: {}", c.title, c.detail))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(
+        PdError::new("qemu_install", "QEMU is still not ready after the install command.")
+            .with_fix(format!(
+                "Run the installer yourself and read its messages: {}",
+                step.display()
+            ))
+            .with_details(details),
+    )
 }
 
 fn cmd_info(backend: &VmBackend, json: bool) -> Result<()> {

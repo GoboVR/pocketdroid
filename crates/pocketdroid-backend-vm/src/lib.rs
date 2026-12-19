@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod presetup;
 pub mod qemu;
 pub mod qmp;
+pub mod ready_image;
 pub mod runtime;
 
 pub use backend::VmBackend;

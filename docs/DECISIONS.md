@@ -326,3 +326,62 @@ behind the terminal. The exact QEMU/SDL bug is not identified; the trigger is th
   Re-tested from the release Flutter GUI on the ROG (2026-12-18): **Start** in window launched QEMU with
   `-display gtk` and Android booted to its lock screen. The SDL fallback path was not run on the ROG (its QEMU
   build lists GTK); the unit test covers it.
+
+## D-031 — One-click installers and QEMU dependency handling (2026-12-19, Phase 4)
+**User instruction.** Start the next stage with a one-click installer and QEMU dependency handling.
+- **Linux:** `installers/linux/install.sh` is the one-line installer
+  (`curl -fsSL https://raw.githubusercontent.com/GoboVR/pocketdroid/main/installers/linux/install.sh | sh`).
+  It downloads `pocketdroid-linux-x86_64.tar.gz` and its `.sha256` from the latest GitHub release (or
+  `--from <file-or-url>`), verifies SHA-256, installs the GUI bundle plus the CLI binary next to it in
+  `~/.local/opt/pocketdroid`, adds `pocketdroid` and `pocketdroid-gui` to `~/.local/bin` and a
+  `pocketdroid.desktop` app-menu entry. It checks QEMU (`virtio-gpu-pci`, `qemu-img`, OVMF) and, when full
+  QEMU is missing, asks on the terminal before running the package manager with sudo (never silently; skips
+  safely without a terminal). Options: `--no-qemu`, `--uninstall`, `--purge`, `--prefix`. `build-bundle.sh`
+  builds the archive and checksum.
+- **Windows:** `installers/windows/install.ps1` (double-click `install.cmd`) downloads
+  `pocketdroid-windows-x64.zip` and its `.sha256` from the latest release (or `-From`), verifies SHA-256,
+  installs per user to `%LOCALAPPDATA%\Programs\Pocketdroid`, adds the folder to the user PATH (unless
+  `-NoPath`), checks QEMU and installs it with winget when missing (`-NoQemu` skips). Start Menu shortcut is
+  opt-in (`-Shortcuts`, off by default per D-015). `installers/windows/pocketdroid.iss` is the unsigned
+  Inno Setup 6 installer (D-021) `Pocketdroid-Setup.exe`: per-user install, Start Menu shortcut unchecked by
+  default, adds the folder to PATH (and removes it on uninstall), and has a checked task that runs
+  `pocketdroid.exe install-qemu` when QEMU is missing. `build-bundle.ps1` makes the ZIP plus `dist/windows/app`
+  for the Inno compile.
+- **QEMU dependency handling in the app:** `pocketdroid install-qemu [--dry-run]` checks QEMU, its desktop
+  modules and OVMF; when something is missing it runs the right command for this PC: `winget` on Windows,
+  `brew` on macOS, or on Linux the detected package manager (`pacman`: qemu-desktop + edk2-ovmf; `apt-get`:
+  qemu-system-x86 + qemu-utils + ovmf; `dnf`: qemu-kvm + qemu-ui-sdl + qemu-img + edk2-ovmf; `zypper`:
+  qemu-x86 + qemu-tools + ovmf), prefixed with sudo on a terminal or pkexec without one. It then re-checks and
+  reports plain text. In `--json` mode installer output is captured so the JSON answer stays valid. Doctor
+  fix steps now point to `pocketdroid install-qemu`.
+- **Consequences:** the default download URLs need GitHub release assets with these exact names; no release
+  is published yet. The Windows `.exe` is unsigned (D-021). Shortcut creation, the real PATH change and a
+  real system QEMU install were not run with admin rights in the tests; dry-run, fake-sudo and installer
+  local-install tests cover the scripts.
+
+## D-032 — Reusable clean "ready" image (2026-12-19, Phase 4, user idea from the brainstorm)
+After the automatic setup of an instance succeeds, Pocketdroid saves a copy of its clean disks (`system.qcow2`,
+`userdata.qcow2`, `efi_vars.fd`) plus `ready.json` under
+`cache/images/<version>/<arch>/base/ready/<key>/`. The key is a SHA-256 over the base image checksum, version,
+architecture, screen width/height/DPI, language, theme, time zone and storage size (CPU count and memory do
+not change the disks, so they may differ). `create` with a matching key copies the ready image, sets
+`pre_setup_done = true` and skips the slow first boot and the automatic setup. A changed base image or any
+changed setting misses the cache and runs normal creation plus setup once. Saving is best effort: a failure
+never fails the setup. `--no-setup` instances and failed setups do not create a ready image. The ready image
+stays in the local image cache, is never uploaded, and holds only the result of the automatic setup (welcome
+screen finished, USB debugging on, this PC's adb key allowed); it contains no user apps or data.
+
+## D-033 — Android version range plan (2026-12-19, user question)
+**User goal:** cover as many Android versions as possible in one manager, including CyanogenMod, with
+version-appropriate GApps.
+- Official LineageOS starts at **13.0 (Android 6.0.1, 2017)** after CyanogenMod 13; newest is **24.0 (Android
+  17, 2026)**. jqssun QEMU builds today: LineageOS 23.2 (Android 16) and 24.0 (Android 17), x86_64/arm64.
+- CyanogenMod exists from CM 3 (Android 1.5) to CM 14.1 (Android 7.1), for phones. Generic PC builds are
+  Android-x86's **CM-x86 13.0 (Android 6.0.1)** and **CM-x86 14.1 (Android 7.1, r5 2021)** ISOs.
+- Android-x86 generic images exist for **Android 9.0, 8.1, 7.1, 6.0, 5.1, 4.4**; very old archived builds
+  exist for 4.0, 3.2, 2.2 and 1.6 but are not practical today (no modern services, old graphics).
+- GApps: OpenGApps covers Android 4.4–11; newer versions use MindTheGapps/BiTGApps/NikGapps. Android 1.x–2.x
+  has no usable Play Store.
+**Decision:** the realistic target list is **Android 4.4–17**: LineageOS/CM for 6.0+, Android-x86 stock or CM
+for 4.4–9.0. Old images need non-virtio graphics, their own GApps choice and the manual setup fallback; they
+are added later as tested catalog entries with their own notes, not in Phase 4.

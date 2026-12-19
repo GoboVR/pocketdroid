@@ -18,12 +18,44 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phase 1 (Rust core, CLI, Linux QEMU/KVM backend), Phase 2 (Windows QEMU/WHPX backend, window
-> mode), the creation-time pre-setup (D-026) and the initial Flutter desktop GUI shell (Phase 3) are done.**
-> Tested on Linux (KVM, Phase 1) and on a Windows 11 handheld (WHPX); the GUI release was built and launched
-> on the ROG and on the DELL (Linux, 2026-12-19), while the macOS GUI build is not tested yet. Apps, add-ons,
-> tray, notifications, installers and the companion app come in later phases. See
+> **Status: Phases 1–3 (Rust core, CLI, QEMU backend on Windows/Linux, automatic pre-setup, Flutter desktop
+> GUI) are done. Phase 4 (one-click installers, QEMU setup, reusable ready image) is built and tested on
+> Linux and Windows (2026-12-19); no GitHub release is published yet.**
+> Tested on Linux (KVM) and on a Windows 11 handheld (WHPX); the GUI release, the installers and the ready
+> image were tested on the ROG and on the DELL. The macOS GUI build is not tested yet. Apps, add-ons, tray,
+> notifications, old Android images (4.4–9.0) and the companion app come in later phases. See
 > [docs/STATUS.md](docs/STATUS.md) for what works now.
+
+## Install
+
+**Windows 11** (unsigned; see the SmartScreen note above): run `Pocketdroid-Setup.exe` from the release, or
+double-click `install.cmd` for the script installer. Both put the Flutter app and the `pocketdroid` command
+in your user folder (`%LOCALAPPDATA%\Programs\Pocketdroid`), add the folder to your PATH, and install QEMU
+with winget when it is missing (the Inno Setup installer runs `pocketdroid install-qemu` as a checked task;
+the Start Menu shortcut is optional and off by default). The script installer also supports
+`-From <file-or-url>`, `-Shortcuts`, `-NoQemu`, `-NoPath`, `-Uninstall` and `-Purge`.
+
+**Linux** — one line in a terminal:
+
+```
+curl -fsSL https://raw.githubusercontent.com/GoboVR/pocketdroid/main/installers/linux/install.sh | sh
+```
+
+It checks the archive SHA-256, installs the GUI bundle and the CLI together in `~/.local/opt/pocketdroid`,
+adds `pocketdroid` and `pocketdroid-gui` to `~/.local/bin` and a **Pocketdroid** entry to the app menu. When
+QEMU or the UEFI firmware is missing it asks on the terminal before running your package manager with sudo
+(never silently, and it skips safely without a terminal). Options: `--from <file-or-url>`, `--no-qemu`,
+`--uninstall`, `--purge`, `--prefix <dir>`.
+
+**QEMU later or by hand:** run `pocketdroid install-qemu` (add `--dry-run` to see the command). It picks the
+right command for this PC: winget on Windows, Homebrew on macOS, or the Linux package manager (pacman, apt,
+dnf or zypper) with sudo or pkexec. `pocketdroid doctor` checks the PC and points to it when QEMU is missing or
+incomplete.
+
+**Release assets:** the default download links need GitHub release assets named
+`pocketdroid-linux-x86_64.tar.gz` (+ `.sha256`), `pocketdroid-windows-x64.zip` (+ `.sha256`) and
+`Pocketdroid-Setup.exe`. No release is published yet. Build them with `installers/linux/build-bundle.sh`,
+`installers/windows/build-bundle.ps1` and Inno Setup (`installers/windows/pocketdroid.iss`).
 
 ## First run
 
@@ -64,6 +96,12 @@ If the automatic setup cannot match the Android screen (for example a different 
 The automatic pre-setup is tested on LineageOS 24.0 (x86_64, 1280x800) on Windows and Linux, and on LineageOS
 23.2 (x86_64, 1280x800) on Linux. Other LineageOS versions, arm64 images and other screen sizes may need an
 update (D-026 in [docs/DECISIONS.md](docs/DECISIONS.md)).
+
+After a setup finishes, Pocketdroid keeps a clean **ready image** of that new Android (no apps, no personal
+data) in the local image cache. New instances with the same LineageOS image, screen size/DPI, language,
+theme, time zone and storage copy the ready image and are ready right away, without the slow first boot and
+another automatic setup. A different image or setting misses the cache and runs the normal setup once
+(D-032 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 ### Windows notes
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
@@ -107,7 +145,7 @@ fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18). S
 
 Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
 to the LineageOS welcome screen. macOS (`flutter build macos`) is generated but not tested yet. Apps,
-add-ons, tray, notifications and installers are not in this shell yet.
+add-ons, tray and notifications are not in this shell yet (installers are separate, see Install above).
 
 ## Plan in one minute
 
