@@ -338,27 +338,18 @@ pub fn find_ovmf(guest_arch: &str) -> Option<PathBuf> {
     None
 }
 
-/// Ask QEMU whether this build lists a display backend (for example `gtk`, `sdl`).
-pub fn qemu_has_display(qemu_bin: &Path, backend: &str) -> bool {
-    match std::process::Command::new(qemu_bin).args(["-display", "help"]).output() {
+/// Ask QEMU whether a `help` list contains an item.
+/// Examples: `-display help` lists `gtk`/`sdl`, `-accel help` lists `whpx`/`hvf`/`tcg`.
+pub fn qemu_lists(qemu_bin: &Path, flag: &str, item: &str) -> bool {
+    match std::process::Command::new(qemu_bin).args([flag, "help"]).output() {
         Ok(out) => {
             let text = format!(
                 "{}{}",
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
-            out.status.success() && text.lines().any(|l| l.trim() == backend)
+            out.status.success() && text.lines().any(|l| l.trim() == item)
         }
-        Err(_) => false,
-    }
-}
-
-/// Ask QEMU whether this build lists the accelerator (for example `whpx`, `hvf`, `tcg`).
-pub fn qemu_has_accel(qemu_bin: &Path, accel: &str) -> bool {
-    match std::process::Command::new(qemu_bin).args(["-accel", "help"]).output() {
-        Ok(out) => String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|l| l.trim() == accel),
         Err(_) => false,
     }
 }
@@ -494,6 +485,7 @@ mod tests {
         let mut s = sample_spec();
         s.headless = false;
         s.gpu = GpuMode::Hardware;
+        s.gtk_window = true; // hardware mode keeps SDL OpenGL, even on Windows (D-028)
         let line = build_args(&s).join(" ");
         assert!(line.contains("-device virtio-gpu-gl-pci"));
         assert!(line.contains("-display sdl,gl=on"));

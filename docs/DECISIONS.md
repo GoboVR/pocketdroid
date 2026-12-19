@@ -294,9 +294,9 @@ desktop screenshot).
 - **Decision:** keep `auto` = software rendering inside Android; keep `--gpu hardware` as an opt-in experiment
   and mark it experimental in the README. Do not try to detect or catch the crash after start; instead tell
   users to use the default unless they want to try it.
-- **Later options:** QEMU with ANGLE/EGL or a different Windows display backend (for example GTK or
-  egl-headless), or bundling software OpenGL (Mesa llvmpipe) with QEMU. Needs testing on Intel and NVIDIA too.
-  GPU acceleration is not required for the VM to work.
+- **Later options:** QEMU with ANGLE/EGL or a different Windows display backend (GTK is now used for
+  software window mode, D-030; egl-headless is still open), or bundling software OpenGL (Mesa llvmpipe) with
+  QEMU. Needs testing on Intel and NVIDIA too. GPU acceleration is not required for the VM to work.
 
 ## D-029 — Flutter GUI uses the `pocketdroid --json` CLI adapter for now (FRB deferred)
 **2026-12-17 (Phase 3).** The initial Flutter GUI (`gui/`) calls the `pocketdroid` CLI with global `--json`
@@ -315,9 +315,9 @@ QMP stopped answering), while `--headless` worked. The SDL window had opened beh
 window. Bringing the SDL window to the foreground right after launch let the same VM boot; `-display sdl`
 without `gl=off` froze the same way. `-display gtk` booted to the Android welcome screen with the window still
 behind the terminal. The exact QEMU/SDL bug is not identified; the trigger is the SDL window not being in front.
-- **Decision:** on Windows, window mode (default/auto/software GPU) asks QEMU for its display list and uses
-  `-display gtk` if available, otherwise `sdl,gl=off`. Linux and macOS keep `sdl,gl=off`. `--gpu hardware`
-  keeps `sdl,gl=on` (still experimental, D-028).
+- **Decision:** on Windows, window mode (default/auto/software GPU) runs `qemu -display help` and uses
+  `-display gtk` if GTK is listed, otherwise `sdl,gl=off`. Headless mode does not probe. Linux and macOS keep
+  `sdl,gl=off`. `--gpu hardware` keeps `sdl,gl=on` (still experimental, D-028).
 - **Consequences:** Windows window mode needs GTK in the QEMU build unless the SDL fallback is used; the
   official QEMU 11.1.0 Windows build includes GTK. Window mode is still untested on Linux and macOS desktops.
   Re-tested from the release Flutter GUI on the ROG (2026-12-18): **Start** in window launched QEMU with

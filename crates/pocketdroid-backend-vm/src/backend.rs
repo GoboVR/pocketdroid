@@ -213,7 +213,7 @@ impl VmBackend {
             }
             // Use WHPX only when it really works; otherwise Android would not start at all.
             if let Ok(bin) = qemu::qemu_binary(guest_arch) {
-                if qemu::qemu_has_accel(&bin, "whpx") && qemu::accel_starts(&bin, "whpx") {
+                if qemu::qemu_lists(&bin, "-accel", "whpx") && qemu::accel_starts(&bin, "whpx") {
                     return Ok("whpx".into());
                 }
             }
@@ -397,7 +397,7 @@ impl Backend for VmBackend {
             let bin = qemu::qemu_binary(guest_arch).ok();
             let listed = bin
                 .as_deref()
-                .map(|b| qemu::qemu_has_accel(b, "whpx"))
+                .map(|b| qemu::qemu_lists(b, "-accel", "whpx"))
                 .unwrap_or(false);
             let works = matches!(&bin, Some(b) if listed && qemu::accel_starts(b, "whpx"));
             checks.push(HostCheck {
@@ -678,7 +678,7 @@ impl Backend for VmBackend {
         let serial_log = self.store.logs_dir().join(format!("{id}-serial.log"));
         let marker = id.to_string();
         // Windows: SDL windows can wedge QEMU when another window covers them (D-030).
-        let gtk_window = cfg!(target_os = "windows") && qemu::qemu_has_display(&qemu_bin, "gtk");
+        let gtk_window = !headless && cfg!(target_os = "windows") && qemu::qemu_lists(&qemu_bin, "-display", "gtk");
         let spec = LaunchSpec {
             qemu_bin: qemu_bin.clone(),
             marker: marker.clone(),

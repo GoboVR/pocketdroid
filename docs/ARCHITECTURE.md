@@ -50,7 +50,7 @@ be added later, but nothing else is planned.
 | Crate | Job |
 |---|---|
 | `pocketdroid-core` | `Backend` trait, instances, settings, templates, groups, add-on manifest engine, download manager (resumable, speed, SHA-256, mirrors), archive safety (zip-slip), adb/platform-tools manager, process ownership, error type with plain messages + `fix` hint, event stream |
-| `pocketdroid-backend-vm` | QEMU backend: image cache, instance disk (qcow2 overlay), QEMU args per OS/accel/GPU, SDL window or headless, snapshots (QMP/qcow2), port allocation, fastboot/sideload automation (prototype), pause via QMP |
+| `pocketdroid-backend-vm` | QEMU backend: image cache, instance disk (qcow2 overlay), QEMU args per OS/accel/GPU, GTK (Windows) or SDL window, or headless, snapshots (QMP/qcow2), port allocation, fastboot/sideload automation (prototype), pause via QMP |
 | `pocketdroid-cli` | `list create start stop delete clone backup restore install push pull shell adb screenshot record launch addon status doctor update setup`, `--json`, coloured friendly help |
 | `pocketdroid-daemon` | Background service: keeps instances running without a window, tray/menu-bar IPC, start-at-login, start-instance-at-login, notifications bridge |
 | `pocketdroid-link-protocol` | Message framing, auth (per-instance secret), typed messages |
@@ -126,8 +126,8 @@ why in plain words. Nothing is silently skipped.
 - **GPU:** try virgl (`virtio-vga-gl` + `-display sdl,gl=on`); on Windows use a virgl-enabled QEMU build
   **(prototype)**; on macOS, UTM-style patched QEMU **(prototype)**. Fallback chain: virgl → 2D virtio-vga →
   software rendering inside Android. The diagnostics screen reports which renderer is active.
-- **Window:** QEMU SDL window, one per instance by default. Pause/resume via QMP; snapshots via qcow2/QMP;
-  `-display none` for background instances.
+- **Window:** one QEMU window per instance by default (GTK on Windows, SDL on Linux/macOS; D-030).
+  Pause/resume via QMP; snapshots via qcow2/QMP; `-display none` for background instances.
 - **Linux:** same backend with KVM. GUI and CLI.
 - **macOS:** arm64 VM on Apple Silicon; x86_64 VM on Intel. Built by GitHub Actions; labelled
   **experimental / untested**.
