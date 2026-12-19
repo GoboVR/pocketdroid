@@ -466,9 +466,12 @@ still has LineageOS 23.2 and 24.0 only.
   framed start showed `Mode: frame window (screen stream)`, `setup` reported installed, `stop` worked.
   `create Pie7 --version android-x86-9.0` downloaded the 965,738,496-byte ISO, auto-installed to a ~1.3 GB
   disk and headless start from disk succeeded (adb was offline on first boot; no welcome screen setup yet).
-  `clone` copied an ISO instance and `delete` removed it. Flutter `flutter analyze --no-pub` was clean and
-  20 tests passed (3 skipped) on DELL.
-- **Limits:** only Android-x86 4.4-r5 and 9.0-r2 automatic installs are tested; 5.1, 6.0, 7.1, 8.1, CM-x86
-  14.1 and experimental 1.6–4.3 remain catalog-only and may need a manual install when their screens differ.
+  `create SevenOne --version android-x86-7.1` downloaded the 921,698,304-byte ISO from SourceForge,
+  auto-installed to a ~1.33 GB disk and headless start from disk ran (adb was offline 45 s after first boot;
+  welcome screen not finished). `clone` copied an ISO instance and `delete` removed it. Flutter
+  `flutter analyze --no-pub` was clean and 20 tests passed (3 skipped) on DELL.
+- **Limits:** only Android-x86 4.4-r5, 7.1-r5 and 9.0-r2 automatic installs are tested; 5.1, 6.0, 8.1,
+  CM-x86 14.1 and experimental 1.6–4.3 remain catalog-only and may need a manual install when their screens
+  differ.
   Old images use 800×600, have no Google apps and no automatic setup. Windows legacy boot and macOS are
   untested. The GUI old-image text and chips were not clicked through in a real desktop window.

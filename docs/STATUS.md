@@ -574,6 +574,12 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   finished, so Android version was not read through adb). The earlier 3 attempts on 9.0 failed in the menu,
   cfdisk-write and dialog-detection steps; those were fixed (menu hotkey + Enter, longer partition write wait,
   top-left blue dialog check, taller "Congratulations" box plus static disk check).
+- DELL KVM, Android-x86 7.1-r5 (after the local commit): `create SevenOne --version android-x86-7.1 --cpus 2
+  --ram 3072 --storage 16` downloaded the 921,698,304-byte ISO from SourceForge (`android-x86_64-7.1-r5.iso`,
+  SHA-256 `43ef7d7a…aa25`), ran the automatic installer on the first try (disk ~1.33 GB, `installed` marker),
+  and headless `start` from the installed disk ran for 45 s; `status` showed `Screen: old image default (800x600
+  VGA)`, `Setup: installed (...)`, `Booted: still starting`; adb was offline because the welcome screen was not
+  finished. `stop` worked and `setup` reported it installed.
 - Clone/delete: `clone OldKitKat OldClone` copied the ISO instance and `delete OldClone --force` removed it.
 - Flutter on DELL: `flutter analyze --no-pub` clean; `flutter test --no-pub` 20 passed, 3 skipped.
 - Final clean binary (after removing temporary debug screenshots): `cargo test --workspace` and release build
@@ -581,7 +587,7 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   removed it; `create Pie8 --version android-x86-9.0` (cached ISO) auto-installed on DELL again.
 
 ### Known limits
-- Only Android-x86 4.4-r5 and 9.0-r2 were installed end-to-end. Android-x86 5.1-rc1, 6.0-r3, 7.1-r5, 8.1-r6,
+- Only Android-x86 4.4-r5, 7.1-r5 and 9.0-r2 were installed end-to-end. Android-x86 5.1-rc1, 6.0-r3, 8.1-r6,
   CM-x86 14.1-r5 and experimental 4.3/4.0/3.2/2.2/1.6 are catalog-only (newer/older menus may differ; manual
   install in the window is the fallback). Experimental builds may not boot.
 - Android 10–15 have no prebuilt image and CM-x86 13.0 is not listed (no published SHA-256), so the current
