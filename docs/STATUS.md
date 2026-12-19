@@ -334,17 +334,39 @@ Built in `gui/` with Flutter 3.50.2 / Dart 3.14.2 (`material_ui` 1.x, because Fl
   front and blocked input; it was dismissed with **Cancel** (nothing allowed).
 - The test instance, data folder, logs, scheduled tasks and temp files were removed afterwards.
 
+### Remaining GUI controls clicked through on the ROG (2026-12-19)
+- Source synced to `3434ba2`. On the ROG: `cargo test --workspace` passed, `cargo build --release` passed,
+  `flutter analyze --no-pub` was clean and `flutter test` passed. The release GUI was started with the new
+  `pocketdroid.exe` next to it and a test data folder (`POCKETDROID_HOME`), with a new instance `GuiStage`
+  (LineageOS 24.0, `--no-setup`).
+- **Check PC**: opened the page (all checks OK), clicked **Check again** and the page showed the results again.
+- **Settings**: opened the page; **Larger text** on and off, **Simple mode** off and on (the card showed and
+  then hid the CPU/RAM/storage line), theme **Light** and back to **Same as PC**. The saved prefs are back to
+  the defaults.
+- **Rename**: ⋮ menu → **Rename**, typed a new name, clicked **Rename**. The card and `pocketdroid list`
+  showed the new name. **Copy**: ⋮ menu → **Copy** with the default name, clicked **Copy**. A second card
+  and a second instance appeared.
+- **Start in background** → Running / `Background (no window)` / `Fast (WHPX)`, `pocketdroid status` showed
+  `running`. **Pause** → chip Paused, status `paused`. **Resume** → Running, status `running`. **Stop** →
+  Stopped, status `stopped`, no QEMU process left.
+- **Delete**: ⋮ menu → **Delete**, confirm dialog, clicked **Delete** for both instances; the empty state
+  `No Android yet` showed and `pocketdroid list` was empty. Test data folder, GUI, scheduled tasks, logs and
+  temp files were removed afterwards.
+- `qemu-system-x86_64.exe -display help` on the ROG lists `gtk` and `sdl`. The SDL fallback path was not
+  forced in a real run; the unit test `windowed_software_mode_uses_sdl_without_gl` covers it.
+
 ### Known limits after Phase 3
 - No Apps, Add-ons, tray, notifications, per-app windows or flutter_rust_bridge yet (D-029).
 - Full create/setup flow, background start and window start were tested end-to-end in the real Windows GUI.
   After the D-030 fix, **Start** in the real GUI booted Android to its lock screen on the ROG (2026-12-18).
-  Pause/Resume, Rename/Copy/Delete, Check PC and Settings were covered by widget tests, not clicked through in
-  the real GUI.
+  Pause/Resume, Rename/Copy/Delete, Check PC and Settings were clicked through in the real release GUI on the
+  ROG (2026-12-19). The **Finish setup** button was covered by widget tests, not clicked through in the real
+  GUI.
 - Linux and macOS builds are not tested yet (DELL is online but has no Flutter install; no Mac). No installers
   yet.
 - Window-mode start on the ROG uses GTK and boots (D-030); Linux and macOS window start is still untested
   in a desktop session.
-- GUI work in this phase is committed locally; the earlier documentation commit is the last pushed commit.
+- GUI work and docs in this phase are committed and pushed to `origin/main` (`3434ba2`, 2026-12-19).
 
 ## Next
 - The initial Flutter GUI shell is done. Stay on GUI bug fixes; do not start the next stage yet.
