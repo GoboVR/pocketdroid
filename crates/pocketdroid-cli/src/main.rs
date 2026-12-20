@@ -380,6 +380,9 @@ fn instance_json(cfg: &pocketdroid_core::instance::InstanceConfig, state: Option
         "dpi": cfg.dpi,
         "pre_setup_done": cfg.pre_setup_done,
         "media": cfg.media,
+        "experimental": pocketdroid_backend_vm::catalog::find_image(&cfg.version_id, &cfg.arch)
+            .map(|a| a.experimental)
+            .unwrap_or(false),
         "created_at": cfg.created_at,
     });
     if let Some(s) = state {

@@ -204,6 +204,9 @@ class FakeService implements PocketdroidService {
 
 InstanceInfo makeInstance({
   String name = 'Work',
+  String version = 'lineage-24.0',
+  String media = 'disk',
+  bool experimental = false,
   bool running = false,
   bool paused = false,
   bool preSetupDone = true,
@@ -211,7 +214,7 @@ InstanceInfo makeInstance({
   return InstanceInfo(
     id: 'id-$name',
     name: name,
-    version: 'lineage-24.0',
+    version: version,
     arch: 'x86_64',
     cpus: 2,
     ramMb: 3072,
@@ -227,6 +230,8 @@ InstanceInfo makeInstance({
     adbPort: running ? 5555 : null,
     headless: running ? false : null,
     accel: running ? 'whpx' : null,
+    media: media,
+    experimental: experimental,
   );
 }
 
@@ -439,6 +444,42 @@ void main() {
     await tester.tap(find.text('Finish setup'));
     await tester.pumpAndSettle();
     expect(service.lastSetup, 'Work');
+  });
+
+  testWidgets('old image cards show installed, experimental and install states', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [
+      makeInstance(
+        name: 'Old',
+        version: 'android-x86-4.3',
+        media: 'iso',
+        experimental: true,
+        preSetupDone: false,
+      ),
+      makeInstance(
+        name: 'Ready',
+        version: 'android-x86-4.4',
+        media: 'iso',
+        preSetupDone: true,
+      ),
+    ];
+    await pumpApp(tester, service);
+
+    expect(find.text('Experimental'), findsOneWidget);
+    expect(find.text('Not installed'), findsOneWidget);
+    expect(find.text('Installed'), findsOneWidget);
+    expect(find.text('Install Android'), findsOneWidget);
+    expect(find.text('Old image 800×600'), findsNWidgets(2));
+    expect(find.text('Android-x86 4.4 • 32-bit'), findsOneWidget);
+
+    await tester.tap(find.text('Install Android'));
+    await tester.pumpAndSettle();
+    expect(service.lastSetup, 'Old');
   });
 
   testWidgets('check PC page shows checks and fix steps', (tester) async {

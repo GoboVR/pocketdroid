@@ -148,6 +148,121 @@ pub fn save(base_dir: &Path, instance_dir: &Path, meta: &ReadyImage) -> io::Resu
     result
 }
 
+/// Metadata for a prebuilt old Android disk (`userdata.qcow2` after a clean automatic install).
+/// It depends on the ISO checksum, version, architecture and storage size. Unlike LineageOS, old
+/// images have no welcome-screen setup, so the installed disk only needs the Android install
+/// itself; user data starts clean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyPrebuilt {
+    pub format: u32,
+    pub key: String,
+    pub base_sha256: String,
+    pub version_id: String,
+    pub arch: String,
+    pub storage_gb: u32,
+}
+
+impl LegacyPrebuilt {
+    pub fn for_asset(asset: &ImageAsset, storage_gb: u32) -> Self {
+        let mut meta = Self {
+            format: FORMAT_VERSION,
+            key: String::new(),
+            base_sha256: asset.sha256.to_string(),
+            version_id: asset.version_id.to_string(),
+            arch: asset.arch.to_string(),
+            storage_gb,
+        };
+        meta.key = meta.compute_key();
+        meta
+    }
+
+    fn compute_key(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(b"pocketdroid-legacy-prebuilt-v1\n");
+        h.update(self.base_sha256.as_bytes());
+        h.update(b"\n");
+        h.update(self.version_id.as_bytes());
+        h.update(b"\n");
+        h.update(self.arch.as_bytes());
+        h.update(b"\n");
+        h.update(self.storage_gb.to_string().as_bytes());
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+fn legacy_files(base_dir: &Path, key: &str) -> (PathBuf, PathBuf) {
+    let dir = base_dir.join("prebuilt");
+    (dir.join(format!("{key}.qcow2")), dir.join(format!("{key}.json")))
+}
+
+/// Return the cached prebuilt legacy disk when it matches `expected` exactly.
+pub fn legacy_find(base_dir: &Path, expected: &LegacyPrebuilt) -> Option<PathBuf> {
+    let (disk, meta) = legacy_files(base_dir, &expected.key);
+    let stored: LegacyPrebuilt = serde_json::from_str(&fs::read_to_string(meta).ok()?).ok()?;
+    if stored != *expected || !disk.is_file() {
+        return None;
+    }
+    Some(disk)
+}
+
+/// Copy a matching prebuilt legacy disk into an instance folder. Returns `Ok(false)` when there is
+/// no valid prebuilt image.
+pub fn legacy_install(
+    base_dir: &Path,
+    instance_dir: &Path,
+    expected: &LegacyPrebuilt,
+) -> io::Result<bool> {
+    let Some(source) = legacy_find(base_dir, expected) else {
+        return Ok(false);
+    };
+    fs::create_dir_all(instance_dir)?;
+    let tmp = instance_dir.join(format!(".prebuilt-{}.tmp", uuid::Uuid::new_v4()));
+    fs::copy(&source, &tmp)?;
+    let target = instance_dir.join("userdata.qcow2");
+    let _ = fs::remove_file(&target);
+    match fs::rename(&tmp, &target) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Save an installed legacy disk as a prebuilt image (best effort, atomically).
+pub fn legacy_save(
+    base_dir: &Path,
+    instance_dir: &Path,
+    meta: &LegacyPrebuilt,
+) -> io::Result<()> {
+    if legacy_find(base_dir, meta).is_some() {
+        return Ok(());
+    }
+    let (disk, meta_path) = legacy_files(base_dir, &meta.key);
+    let dir = base_dir.join("prebuilt");
+    fs::create_dir_all(&dir)?;
+    let tmp_disk = dir.join(format!(".tmp-{}.qcow2", uuid::Uuid::new_v4()));
+    let tmp_meta = dir.join(format!(".tmp-{}.json", uuid::Uuid::new_v4()));
+    let result = (|| -> io::Result<()> {
+        fs::copy(instance_dir.join("userdata.qcow2"), &tmp_disk)?;
+        let text = serde_json::to_string_pretty(meta)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        fs::write(&tmp_meta, text)?;
+        let _ = fs::remove_file(&disk);
+        fs::rename(&tmp_disk, &disk)?;
+        let _ = fs::remove_file(&meta_path);
+        fs::rename(&tmp_meta, &meta_path)?;
+        Ok(())
+    })();
+    if result.is_err() || tmp_disk.exists() {
+        let _ = fs::remove_file(&tmp_disk);
+    }
+    if result.is_err() || tmp_meta.exists() {
+        let _ = fs::remove_file(&tmp_meta);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +322,31 @@ mod tests {
         changed_image.base_sha256 = "0".repeat(64);
         assert_ne!(changed_image.compute_key(), meta.key);
         let _ = asset;
+    }
+
+    #[test]
+    fn legacy_prebuilt_round_trip_and_key() {
+        let asset = catalog::find_image("android-x86-4.4", "x86_64").unwrap();
+        let meta = LegacyPrebuilt::for_asset(asset, 16);
+        let other = LegacyPrebuilt::for_asset(asset, 32);
+        assert_ne!(meta.key, other.key);
+        let base = temp_dir("legacy-base");
+        let src = temp_dir("legacy-src");
+        let dst = temp_dir("legacy-dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("userdata.qcow2"), "legacy-disk").unwrap();
+        assert!(legacy_find(&base, &meta).is_none());
+        assert!(!legacy_install(&base, &dst, &meta).unwrap());
+        legacy_save(&base, &src, &meta).unwrap();
+        assert!(legacy_install(&base, &dst, &meta).unwrap());
+        assert_eq!(
+            fs::read_to_string(dst.join("userdata.qcow2")).unwrap(),
+            "legacy-disk"
+        );
+        assert!(legacy_find(&base, &other).is_none());
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(src);
+        let _ = fs::remove_dir_all(dst);
     }
 
     #[test]

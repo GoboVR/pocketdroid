@@ -199,6 +199,10 @@ fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
     push_all(&mut a, &["-accel", &s.accel]);
     match s.accel.as_str() {
         "tcg" => push_all(&mut a, &["-cpu", "max"]),
+        // QEMU 11.1 WHPX can stop the guest CPU with "Unexpected VP exit code 4" when
+        // `-cpu host` runs the old BIOS installer kernel (seen on the ROG). Westmere has
+        // the 64-bit and SSE features these images need and runs under WHPX.
+        "whpx" => push_all(&mut a, &["-cpu", "Westmere"]),
         _ => push_all(&mut a, &["-cpu", "host"]),
     }
     push_all(&mut a, &["-m", &s.ram_mb.to_string()]);
@@ -644,5 +648,15 @@ mod tests {
         s.accel = "tcg".into();
         let line = build_args(&s).join(" ");
         assert!(line.contains("-cpu max"));
+    }
+
+    #[test]
+    fn legacy_whpx_uses_westmere_cpu() {
+        let mut s = sample_spec();
+        s.legacy_bios = true;
+        s.accel = "whpx".into();
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-machine pc"));
+        assert!(line.contains("-cpu Westmere"));
     }
 }

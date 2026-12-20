@@ -2,18 +2,19 @@
 //! Automatic installer for old Android-x86 ISOs (D-035).
 //!
 //! The legacy BIOS installer is a text dialog UI. This module presses the same keys a person
-//! would press: boot menu -> Installation -> Create/Modify partitions -> MBR -> one primary,
-//! bootable partition -> first real filesystem (ext3 on 4.4, ext4 on 9.0) -> GRUB -> skip EFI
-//! GRUB -> read-write system. It then waits until the installer shows the final "Congratulations"
+//! would press: boot menu -> Installation -> Create/Modify partitions -> (GPT no on 4.4+) -> one
+//! primary, bootable partition -> first real filesystem (ext3/ext4) -> GRUB -> (EFI GRUB skip) ->
+//! (read-write system). It then waits until the installer shows the final "Congratulations"
 //! dialog and the disk is written.
 //!
-//! The Android-x86 4.4-r5 and 9.0-r2 flows are tested on the DELL (see docs/STATUS.md). Other old
-//! images can be installed by hand in the window when this flow does not match.
+//! Installer menus differ between releases, so `Flow` maps each version to its real screens. The
+//! Android-x86 1.6 to 9.0 and CM-x86 14.1 flows are tested on the DELL (see docs/STATUS.md). Any
+//! other old image can be installed by hand in the window when this flow does not match.
 
 use crate::presetup::Screen;
 use crate::qmp::Qmp;
 use pocketdroid_core::backend::{ProgressEvent, ProgressSink};
-use pocketdroid_core::error::{PdError, Result};
+use pocketdroid_core::error::Result;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -56,6 +57,25 @@ fn is_gray(p: (u8, u8, u8)) -> bool {
 
 fn gray_dialog(s: &Screen) -> bool {
     is_gray(s.pixel(s.width / 2, s.height / 2))
+}
+
+/// A short question dialog (GRUB, EFI GRUB, read-write). The formatting progress dialog also has a
+/// blue frame and a grey center, but it is 70 columns wide; question dialogs are 61 columns or
+/// fewer, so their grey span on the middle row is under 80% of the screen width.
+fn question_dialog(s: &Screen) -> bool {
+    if !blue_frame(s) || !gray_dialog(s) {
+        return false;
+    }
+    let y = s.height / 2;
+    let mut min = s.width;
+    let mut max = 0u32;
+    for x in 0..s.width {
+        if is_gray(s.pixel(x, y)) {
+            min = min.min(x);
+            max = max.max(x);
+        }
+    }
+    max > min && (max - min + 1) * 5 < s.width * 4
 }
 
 /// The "Congratulations!" dialog is taller than the question dialogs: its grey box starts in the
@@ -109,14 +129,87 @@ fn screen_sig(s: &Screen) -> u64 {
     h
 }
 
+/// Screens that differ between installer releases (taken from their `scripts/1-install`).
+struct Flow {
+    /// Newer installers list the empty `/dev/sda` first, so the cursor must move down to
+    /// "Create/Modify partitions". Older busybox fdisk lists only partitions, so "Create/Modify
+    /// partitions" is already selected.
+    choose_down: bool,
+    gpt_question: bool,
+    format_default_yes: bool,
+    efi_question: bool,
+    read_write_question: bool,
+    read_write_default_yes: bool,
+    grub_default_yes: bool,
+}
+
+fn flow_for(version_id: &str) -> Flow {
+    match version_id {
+        // 1.6: no GPT, no EFI, GRUB is Yes by default, no read-write question.
+        "android-x86-1.6" => Flow {
+            choose_down: false,
+            gpt_question: false,
+            format_default_yes: true,
+            efi_question: false,
+            read_write_question: false,
+            read_write_default_yes: false,
+            grub_default_yes: true,
+        },
+        // 2.2, 3.2, 4.0: no GPT, GRUB is Yes by default, read-write is No by default.
+        "android-x86-2.2" | "android-x86-3.2" | "android-x86-4.0" => Flow {
+            choose_down: false,
+            gpt_question: false,
+            format_default_yes: true,
+            efi_question: false,
+            read_write_question: true,
+            read_write_default_yes: false,
+            grub_default_yes: true,
+        },
+        // 4.3: no GPT, GRUB is No by default, read-write is Yes by default.
+        "android-x86-4.3" => Flow {
+            choose_down: false,
+            gpt_question: false,
+            format_default_yes: true,
+            efi_question: false,
+            read_write_question: true,
+            read_write_default_yes: true,
+            grub_default_yes: false,
+        },
+        // 6.0-r3: old partition list (Create/Modify is first), but a GPT question. SeaBIOS has no
+        // EFI, so it asks GRUB (No by default) and then read-write (No by default).
+        "android-x86-6.0" => Flow {
+            choose_down: false,
+            gpt_question: true,
+            format_default_yes: false,
+            efi_question: false,
+            read_write_question: true,
+            read_write_default_yes: false,
+            grub_default_yes: false,
+        },
+        // 4.4, 5.1, 8.1, 9.0, CM-x86 14.1: newer partition list, GPT question, EFI GRUB question,
+        // GRUB is No by default.
+        _ => Flow {
+            choose_down: true,
+            gpt_question: true,
+            format_default_yes: false,
+            efi_question: true,
+            read_write_question: true,
+            read_write_default_yes: true,
+            grub_default_yes: false,
+        },
+    }
+}
+
 /// Run the Android-x86 installer on the booted ISO until it reports success.
 /// Returns `Ok(false)` when the screens did not appear as expected within the time limit.
 pub fn auto_install(
     qmp: &mut Qmp,
     disk: &Path,
     shot: &Path,
+    version_id: &str,
     progress: ProgressSink,
 ) -> Result<bool> {
+    let flow = flow_for(version_id);
     progress(ProgressEvent::Step(
         "Booting the Android-x86 installer (legacy BIOS)…".into(),
     ));
@@ -139,12 +232,16 @@ pub fn auto_install(
     std::thread::sleep(Duration::from_millis(1500));
     progress(ProgressEvent::Step("Partitioning the Android disk…".into()));
 
-    // sda is selected: go to "Create/Modify partitions" and open it.
-    key(qmp, "down")?;
+    // Go to "Create/Modify partitions" and open it.
+    if flow.choose_down {
+        key(qmp, "down")?;
+    }
     key(qmp, "ret")?;
     std::thread::sleep(Duration::from_millis(2000));
-    // "Do you want to use GPT?" -> No (default).
-    key(qmp, "ret")?;
+    if flow.gpt_question {
+        // "Do you want to use GPT?" -> No (default).
+        key(qmp, "ret")?;
+    }
     // Wait for cfdisk (black text screen).
     if !wait_until(qmp, shot, Duration::from_secs(30), |s| !blue_frame(s)) {
         return Ok(false);
@@ -182,30 +279,42 @@ pub fn auto_install(
     progress(ProgressEvent::Step(
         "Formatting and installing Android-x86…".into(),
     ));
-    // "Choose filesystem": Do not format -> first real filesystem (ext3 on 4.4, ext4 on 9.0).
+    // "Choose filesystem": Do not format -> first real filesystem (ext3/ext4).
     key(qmp, "down")?;
     key(qmp, "ret")?;
     std::thread::sleep(Duration::from_millis(2500));
-    // "Are you sure to format sda1?" -> No is selected; left -> Yes.
-    key(qmp, "left")?;
+    // "Are you sure to format sda1?" Newer 4.4+ have No selected (left -> Yes); older
+    // 1.6-4.3 have Yes selected.
+    if !flow.format_default_yes {
+        key(qmp, "left")?;
+    }
     key(qmp, "ret")?;
-    // Formatting takes a few seconds, longer on bigger disks. Wait for the GRUB question dialog.
-    std::thread::sleep(Duration::from_millis(4000));
-    if !wait_until(qmp, shot, Duration::from_secs(60), |s| {
-        blue_frame(s) && gray_dialog(s)
-    }) {
+    // Formatting takes a few seconds, longer on bigger disks. Wait for the GRUB question dialog,
+    // not the wide formatting progress bar.
+    std::thread::sleep(Duration::from_millis(2000));
+    if !wait_until(qmp, shot, Duration::from_secs(90), question_dialog) {
         return Ok(false);
     }
     std::thread::sleep(Duration::from_millis(500));
-    // "Do you want to install boot loader GRUB?" -> Skip is selected; left -> Yes.
-    key(qmp, "left")?;
+    // "Do you want to install boot loader GRUB?" Older 1.6-4.0 have Yes selected; newer have
+    // Skip selected, so left switches to Yes.
+    if !flow.grub_default_yes {
+        key(qmp, "left")?;
+    }
     key(qmp, "ret")?;
     std::thread::sleep(Duration::from_millis(2500));
-    // "Do you want to install EFI GRUB?" -> Skip (default).
-    key(qmp, "ret")?;
-    std::thread::sleep(Duration::from_millis(2500));
-    // "Install /system as read-write?" -> Yes (default) starts the copy.
-    key(qmp, "ret")?;
+    if flow.efi_question {
+        // "Do you want to install EFI GRUB?" -> Skip (default).
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2500));
+    }
+    if flow.read_write_question {
+        // "Install /system as read-write?" -> Yes starts the copy.
+        if !flow.read_write_default_yes {
+            key(qmp, "left")?;
+        }
+        key(qmp, "ret")?;
+    }
 
     // 4. Wait for the final "Congratulations" dialog with a written disk. The installing progress
     // dialog has a blue frame and grey box too, so check the taller dialog box and require the
@@ -239,9 +348,5 @@ pub fn auto_install(
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    let _ = PdError::new(
-        "vm_error",
-        "The old Android installer did not finish in time.",
-    );
     Ok(false)
 }

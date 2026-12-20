@@ -44,6 +44,13 @@ class _InstancesPageState extends State<InstancesPage> {
       if (!mounted) return;
       if (outcome.done) {
         showSnack(context, outcome.message);
+      } else if (instance.isLegacyIso) {
+        await showInfoDialog(
+          context,
+          title: 'Android was not installed',
+          message:
+              '${outcome.message}\n\nStart ${instance.name} in a window and choose Installation in the Android-x86 boot menu. After the install finishes, tap Install Android on its card again.',
+        );
       } else {
         await showInfoDialog(
           context,
@@ -203,7 +210,7 @@ class _InstancesPageState extends State<InstancesPage> {
             children: [
               PageHeader(
                 title: 'My Androids',
-                subtitle: 'Create and run LineageOS virtual machines on this PC.',
+                subtitle: 'Create and run Android virtual machines on this PC.',
                 actions: [
                   FilledButton.icon(
                     onPressed: c.busy || c.loading ? null : _openWizard,
@@ -317,7 +324,7 @@ class _EmptyState extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
               child: const Text(
-                'Create a LineageOS Android. Pocketdroid downloads it once, sets it up for you, and then you can start it any time.',
+                'Create an Android. Pocketdroid downloads it once, sets it up or installs it, and then you can start it any time.',
                 textAlign: TextAlign.center,
               ),
             ),
@@ -396,7 +403,7 @@ class _InstanceCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${instance.versionName} • ${instance.arch}',
+                        '${instance.versionName} • ${instance.archName}',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -411,6 +418,12 @@ class _InstanceCard extends StatelessWidget {
                             done: instance.preSetupDone,
                             legacy: instance.isLegacyIso,
                           ),
+                          if (instance.experimental)
+                            _LabelChip(
+                              label: 'Experimental',
+                              color: scheme.tertiaryContainer,
+                              textColor: scheme.onTertiaryContainer,
+                            ),
                         ],
                       ),
                     ],
@@ -599,6 +612,37 @@ class _StateChip extends StatelessWidget {
     final textColor = instance.isRunning
         ? scheme.onPrimaryContainer
         : scheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: textColor,
+          fontWeight: FontWeight.w600,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+}
+
+class _LabelChip extends StatelessWidget {
+  const _LabelChip({
+    required this.label,
+    required this.color,
+    required this.textColor,
+  });
+
+  final String label;
+  final Color color;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(

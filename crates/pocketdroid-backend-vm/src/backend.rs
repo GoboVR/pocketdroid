@@ -164,8 +164,27 @@ impl VmBackend {
         Ok(base)
     }
 
+    /// Make the install disk empty again after a failed automatic install, so a manual install or
+    /// a new setup starts from a clean disk.
+    fn reset_legacy_disk(&self, cfg: &InstanceConfig) -> Result<()> {
+        let dir = self.store.instance_dir(&cfg.id);
+        fs::create_dir_all(&dir)?;
+        let disk = dir.join("userdata.qcow2");
+        let _ = fs::remove_file(&disk);
+        let _ = fs::remove_file(dir.join("installed"));
+        self.run_qemu_img(&[
+            "create".into(),
+            "-f".into(),
+            "qcow2".into(),
+            disk.display().to_string(),
+            format!("{}G", cfg.storage_gb),
+        ])
+    }
+
     /// True when the legacy disk has an Android-x86 installation on it. Checks the marker file
-    /// first, then the disk's MBR (handles a manual install done in the window).
+    /// first, then the disk itself for a manual install done in the window: a bootable Linux
+    /// partition with a real ext2/3/4 filesystem and boot code in the MBR (GRUB). A bare
+    /// partition table after a failed install is not enough.
     fn legacy_installed(&self, id: &str) -> bool {
         let dir = self.store.instance_dir(id);
         if fs::read_to_string(dir.join("installed"))
@@ -178,46 +197,46 @@ impl VmBackend {
         if !disk.is_file() {
             return false;
         }
-        let probe = dir.join(".mbr-probe");
-        let _ = fs::remove_file(&probe);
-        let ok = qemu::qemu_img_binary()
-            .ok()
-            .and_then(|bin| {
-                Command::new(bin)
-                    .args([
-                        "dd",
-                        "-f",
-                        "qcow2",
-                        "-O",
-                        "raw",
-                        &format!("if={}", disk.display()),
-                        &format!("of={}", probe.display()),
-                        "bs=512",
-                        "count=1",
-                    ])
-                    .output()
-                    .ok()
-            })
+        let Ok(qemu_img) = qemu::qemu_img_binary() else {
+            return false;
+        };
+        let mbr_probe = dir.join(".mbr-probe");
+        let part_probe = dir.join(".part-probe");
+        let _ = fs::remove_file(&mbr_probe);
+        let _ = fs::remove_file(&part_probe);
+        let if_disk = format!("if={}", disk.display());
+        let of_mbr = format!("of={}", mbr_probe.display());
+        let mbr_ok = Command::new(&qemu_img)
+            .args([
+                "dd", "-f", "qcow2", "-O", "raw", &if_disk, &of_mbr, "bs=512", "count=1",
+            ])
+            .output()
             .map(|out| out.status.success())
             .unwrap_or(false);
         let mut installed = false;
-        if ok {
-            if let Ok(mbr) = fs::read(&probe) {
-                if mbr.len() >= 512 && mbr[510] == 0x55 && mbr[511] == 0xAA {
-                    // Any non-empty partition entry with a boot flag or Linux type.
-                    for i in 0..4 {
-                        let off = 446 + i * 16;
-                        let boot = mbr[off];
-                        let ptype = mbr[off + 4];
-                        if (boot == 0x80 || ptype == 0x83) && ptype != 0 {
-                            installed = true;
-                            break;
+        if mbr_ok {
+            if let Ok(mbr) = fs::read(&mbr_probe) {
+                if let Some(lba) = mbr_linux_bootable_lba(&mbr) {
+                    let skip = lba.to_string();
+                    let of_part = format!("of={}", part_probe.display());
+                    let part_ok = Command::new(&qemu_img)
+                        .args([
+                            "dd", "-f", "qcow2", "-O", "raw", &if_disk, &of_part, "bs=512",
+                            &format!("skip={skip}"), "count=3",
+                        ])
+                        .output()
+                        .map(|out| out.status.success())
+                        .unwrap_or(false);
+                    if part_ok {
+                        if let Ok(part) = fs::read(&part_probe) {
+                            installed = ext_superblock_magic(&part);
                         }
                     }
                 }
             }
         }
-        let _ = fs::remove_file(&probe);
+        let _ = fs::remove_file(&mbr_probe);
+        let _ = fs::remove_file(&part_probe);
         if installed {
             let _ = fs::write(dir.join("installed"), "ok\n");
         }
@@ -230,6 +249,14 @@ impl VmBackend {
         cfg: &mut InstanceConfig,
         progress: ProgressSink,
     ) -> Result<SetupOutcome> {
+        let asset = catalog::find_image(&cfg.version_id, &cfg.arch);
+        let dir = self.store.instance_dir(&cfg.id);
+        let prebuilt = asset.map(|a| {
+            (
+                self.image_dir(a),
+                ready_image::LegacyPrebuilt::for_asset(a, cfg.storage_gb),
+            )
+        });
         if self.legacy_installed(&cfg.id) {
             if !cfg.pre_setup_done {
                 cfg.pre_setup_done = true;
@@ -243,14 +270,34 @@ impl VmBackend {
                 ),
             });
         }
-        let result = self.auto_install_legacy(cfg, progress);
-        match result {
-            Ok(true) => {
-                let dir = self.store.instance_dir(&cfg.id);
+        if let Some((base, meta)) = &prebuilt {
+            if ready_image::legacy_install(base, &dir, meta).unwrap_or(false) {
+                progress(ProgressEvent::Step(
+                    "Using the prebuilt Android image (no new install needed)…".into(),
+                ));
                 let _ = fs::write(dir.join("installed"), "ok\n");
                 cfg.pre_setup_done = true;
                 cfg.updated_at = now_unix();
                 save_instance(&self.store, cfg)?;
+                return Ok(SetupOutcome {
+                    done: true,
+                    message: format!(
+                        "{} is installed from the prebuilt Android image. Start it in a window and finish the Android welcome screen once. Then turn on USB debugging in Settings > System > Developer options if you want adb.",
+                        cfg.name
+                    ),
+                });
+            }
+        }
+        let result = self.auto_install_legacy(cfg, progress);
+        match result {
+            Ok(true) => {
+                let _ = fs::write(dir.join("installed"), "ok\n");
+                cfg.pre_setup_done = true;
+                cfg.updated_at = now_unix();
+                save_instance(&self.store, cfg)?;
+                if let Some((base, meta)) = &prebuilt {
+                    let _ = ready_image::legacy_save(base, &dir, meta);
+                }
                 Ok(SetupOutcome {
                     done: true,
                     message: format!(
@@ -263,6 +310,7 @@ impl VmBackend {
                 cfg.pre_setup_done = false;
                 cfg.updated_at = now_unix();
                 let _ = save_instance(&self.store, cfg);
+                let _ = self.reset_legacy_disk(cfg);
                 Ok(SetupOutcome {
                     done: false,
                     message: format!(
@@ -275,6 +323,7 @@ impl VmBackend {
                 cfg.pre_setup_done = false;
                 cfg.updated_at = now_unix();
                 let _ = save_instance(&self.store, cfg);
+                let _ = self.reset_legacy_disk(cfg);
                 Ok(SetupOutcome {
                     done: false,
                     message: format!(
@@ -316,7 +365,7 @@ impl VmBackend {
             let mut qmp = qmp.ok_or_else(|| {
                 PdError::new("vm_error", "Pocketdroid could not talk to the running Android machine.")
             })?;
-            crate::legacy::auto_install(&mut qmp, &disk, &shot, progress)
+            crate::legacy::auto_install(&mut qmp, &disk, &shot, &cfg.version_id, progress)
         })();
         let _ = fs::remove_file(&shot);
         let _ = self.stop_instance(&cfg.id);
@@ -1470,6 +1519,7 @@ fn wait_until_stopped(pid: u32, marker: &str, timeout: Duration) -> bool {
     !pocketdroid_core::process::is_our_process(pid, marker)
 }
 
+#[cfg(unix)]
 fn wait_for_pidfile(pid_file: &Path, marker: &str) -> Option<u32> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
@@ -1537,11 +1587,62 @@ pub fn list_with_state(backend: &VmBackend) -> Result<Vec<(InstanceConfig, Insta
     Ok(out)
 }
 
+/// A bootable Linux partition in an MBR disk, with boot code in the first 440 bytes. The boot code
+/// check rejects a disk that was only partitioned (for example after a failed install).
+fn mbr_linux_bootable_lba(mbr: &[u8]) -> Option<u64> {
+    if mbr.len() < 512 || mbr[510] != 0x55 || mbr[511] != 0xAA {
+        return None;
+    }
+    if mbr[..440].iter().all(|b| *b == 0) {
+        return None;
+    }
+    for i in 0..4 {
+        let off = 446 + i * 16;
+        let boot = mbr[off];
+        let ptype = mbr[off + 4];
+        let lba = u32::from_le_bytes([
+            mbr[off + 8],
+            mbr[off + 9],
+            mbr[off + 10],
+            mbr[off + 11],
+        ]) as u64;
+        if boot == 0x80 && ptype == 0x83 && lba > 0 {
+            return Some(lba);
+        }
+    }
+    None
+}
+
+/// ext2/3/4 superblock magic (0xEF53) at byte 1024 + 0x38 in the partition.
+fn ext_superblock_magic(part: &[u8]) -> bool {
+    part.len() >= 1082 && part[1080] == 0x53 && part[1081] == 0xEF
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog;
     use crate::ready_image::{self, ReadyImage, READY_FILES};
+
+    #[test]
+    fn legacy_disk_probe_needs_boot_code_and_ext_filesystem() {
+        let mut mbr = vec![0u8; 512];
+        mbr[510] = 0x55;
+        mbr[511] = 0xAA;
+        mbr[446] = 0x80;
+        mbr[450] = 0x83;
+        mbr[454..458].copy_from_slice(&1u32.to_le_bytes());
+        // Partition table only, no boot code: not installed.
+        assert_eq!(mbr_linux_bootable_lba(&mbr), None);
+        mbr[0] = 0xFA;
+        assert_eq!(mbr_linux_bootable_lba(&mbr), Some(1));
+        let mut part = vec![0u8; 1536];
+        assert!(!ext_superblock_magic(&part));
+        part[1080] = 0x53;
+        part[1081] = 0xEF;
+        assert!(ext_superblock_magic(&part));
+        assert!(!ext_superblock_magic(&part[..1081]));
+    }
 
     #[test]
     fn create_instance_uses_ready_image_when_settings_match() {

@@ -586,23 +586,89 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   passed on DELL; `clone OldKitKat OldClone` copied the ISO instance files and `delete OldClone --force`
   removed it; `create Pie8 --version android-x86-9.0` (cached ISO) auto-installed on DELL again.
 
+#### Review, remaining old versions and prebuilt images (2026-12-19, later)
+- **Review fixes:** removed dead catalog constants/placeholders and the unused `PdError` in `legacy.rs`;
+  SourceForge source label is now correct; installed probe needs GRUB boot code in the MBR *and* an ext
+  superblock (bare partition table is not installed); a failed automatic install resets the disk so retry
+  starts clean; legacy instances show the Experimental chip and 32-bit 4.4/5.1 label; wizard/result/help text
+  now says Install Android (not LineageOS setup); added legacy probe/prebuilt unit tests.
+- **All old versions install automatically:** on DELL KVM, Android-x86 1.6-r2, 2.2-r2, 3.2-RC2, 4.0-RC2, 4.3,
+  4.4-r5, 5.1-rc1, 6.0-r3, 7.1-r5, 8.1-r6, 9.0-r2 and CM-x86 14.1-r5 each verified their ISO, installed to
+  `userdata.qcow2` with the `installed` marker and reported installed. Installer differences found and fixed:
+  old 1.6–4.3 use the old partition list (Create/Modify is already selected), have no GPT or EFI question,
+  format confirm and GRUB default to Yes, and read-write defaults to No on 2.2/3.2/4.0; 6.0 keeps the old
+  partition list but asks GPT and read-write defaults to No; the formatting progress bar is 70 columns wide,
+  so the GRUB wait now matches only shorter question dialogs.
+- **Prebuilt old images:** after a successful automatic install Pocketdroid saves the installed
+  `userdata.qcow2` as `cache/images/<version>/<arch>/prebuilt/<key>.qcow2` plus `<key>.json` metadata, keyed by ISO
+  SHA-256, version, architecture and storage. A new instance with the same settings copies it in `setup`
+  and skips the installer. Prebuilt images were generated for all 12 old catalog versions (Android-x86
+  1.6–9.0 and CM-x86 14.1) in the `pd-old` test home (12 `<key>.qcow2` + `<key>.json` pairs), and a fresh
+  Android-x86 4.3 `create` copied the prebuilt disk in under 1 s, reported `Using the prebuilt Android
+  image`, `Setup: installed` and deleted cleanly.
+- **Boot checks (pd-old, headless start 30 s each):** 4.4, 5.1, 6.0, 8.1, CM-x86 14.1, 4.3, 4.0, 3.2, 2.2 and
+  1.6 all started from the installed disk and showed `State: running`, `Speed: fast (KVM)` and `Setup:
+  installed`. Android-x86 4.3 booted fully and reported `Android: 4.3`, `Booted: yes` (adb worked); the
+  others showed `Booted: still starting` because adb is offline until the manual welcome screen is finished
+  (same as 7.1/9.0).
+- **GUI on DELL:** built the Linux release GUI (user-space Flutter + portable CMake) and launched it on the
+  KDE Plasma display (XWayland) with the `pd-old` home. Screenshots checked by scrolling with XTest: cards
+  show `Experimental`, `Not installed`, `Install Android`, `Old image 800×600` (Donut16/Froyo22) and
+  `Installed` with no Install button (KitKat/Lollipop); Oreo showed `Running` + `Not installed` during its
+  install. Flutter `analyze` clean, `test` 21 passed, 3 skipped (new old-image widget test).
+- Rust `cargo test --workspace` passes (17 core + 26 backend tests) on jarvis and DELL.
+
+#### Zorin OS and ROG tests (2026-12-19, later)
+- **Machines:** parents' PC `gallagher` (Zorin OS 18.2, QEMU 8.2.2, KVM usable through `/dev/kvm` ACL, 8 cores,
+  11 GB RAM, no Pocketdroid) and the ROG (Windows 11, QEMU 11.1.0, WHPX). Builds of the current source:
+  `cargo test --workspace` (27 backend + 17 core), `flutter analyze --no-pub` clean, `flutter test --no-pub`
+  21 passed with 3 skipped, Linux release CLI + GUI built on DELL; Windows release CLI + GUI built on ROG.
+- **Zorin OS, KVM:** Android-x86 4.4-r5 `create KitKat` verified the SourceForge ISO and finished the
+  automatic installer (`KitKat is installed`, disk 1.16 GB); a second 4.4 `create Pre44` reused the prebuilt
+  image in 3 s (`Using the prebuilt Android image`, `Setup: installed`). Android-x86 1.6-r2 `create Donut16`
+  verified the archive.org ISO and finished the automatic installer (54.7 MB ISO, disk 451 MB).
+  `create Uninst16 --no-setup` left `Setup: not installed`. Headless `start KitKat` showed `State: running`,
+  `Speed: fast (KVM)`, `Booted: still starting` after 20 s; `stop` worked.
+- **Zorin OS GUI:** the Linux release GUI opened a 1180×760 window; a debug build logged `initialize` →
+  4 instances loaded and the instances page built with `loading=false`, `inited=true`, `n=4`. The desktop
+  session was locked (`ScreenSaver.GetActive` true, `LockedHint=yes`), so the compositor did not present
+  later frames and the capture showed only the first (loading) frame. The loaded cards could not be checked
+  on screen on this PC.
+- **ROG (WHPX), QEMU 11.1.0 fix:** the first 4.4 automatic install failed; QEMU logged
+  `WHPX: Unexpected VP exit code 4` after the installer kernel started with `-cpu host`. Manual QEMU tests:
+  `-cpu host` and `-cpu max` stopped with the same WHPX error after the install-menu key; `-cpu qemu64`,
+  `-cpu Westmere` and `-cpu Nehalem` kept running. Legacy QEMU args now use `-cpu Westmere` on WHPX
+  (`qemu.rs`, D-036). After rebuilding the CLI on the ROG, `create KitKat` (4.4) and `create Donut16` (1.6)
+  both finished automatic install; `create Pre44` (4.4) reused the prebuilt image in 0.5 s;
+  `create Uninst16 --no-setup` showed `not installed`. Headless `start KitKat` showed `State: running`,
+  `Speed: fast (WHPX)` after 25 s; `stop` worked.
+- **ROG GUI:** release GUI launched in the desktop session (`MainWindowTitle=Pocketdroid`, responding); the
+  screen capture showed the cards: Donut16 (`Installed`, `Experimental`, `Old image 800×600`), KitKat
+  (`Android-x86 4.4 • 32-bit`, `Installed`), Pre44, plus the New Android button. The `Check PC` page was
+  not clicked; `doctor` reported QEMU, OVMF, WHPX, disk and the test data folder OK.
+- **Cleanup:** test homes, logs, temp binaries/sources and the temporary `PDGuiTest` scheduled task were
+  removed on both PCs; no Pocketdroid, QEMU or GUI processes remain. The ROG
+  `C:\Users\Gobo\tmp\pocketdroid-build` checkout was updated to the current source and rebuilt. Rust
+  cleanup: removed dead `LEGACY_META_FILE`, added `#[cfg(unix)]` to `wait_for_pidfile` (removes a Windows
+  warning), and added a WHPX CPU-model unit test.
+
 ### Known limits
-- Only Android-x86 4.4-r5, 7.1-r5 and 9.0-r2 were installed end-to-end. Android-x86 5.1-rc1, 6.0-r3, 8.1-r6,
-  CM-x86 14.1-r5 and experimental 4.3/4.0/3.2/2.2/1.6 are catalog-only (newer/older menus may differ; manual
-  install in the window is the fallback). Experimental builds may not boot.
+- Every catalog old version installs automatically on DELL KVM (all 12 entries). Zorin OS KVM and ROG WHPX
+  (Windows) were tested with Android-x86 4.4 and 1.6 only; prebuilt reuse was tested on 4.4 on both. The
+  prebuilt cache is written only after an automatic install, not from a disk installed by hand.
+  Experimental 1.6–4.3 builds may not boot or run modern apps after install, and their welcome screens were
+  not finished (adb stays offline until they are). macOS legacy timing is untested.
 - Android 10–15 have no prebuilt image and CM-x86 13.0 is not listed (no published SHA-256), so the current
   range is 4.4–9.0 old images + LineageOS 16/17.
 - Old images have no automatic welcome-screen setup, no Google apps, 800×600 graphics and a ~15 s stop when
-  Android does not answer ACPI powerdown (Pocketdroid falls back to QMP quit).
-- Windows legacy boot and macOS are untested. GUI old-image labels/chips compile, analyze and pass widget
-  tests but were not clicked through in a real desktop window.
-- `v0.1.0` does not contain Phase 5 or this old-image work; nothing is pushed or committed for it yet.
+  Android does not answer ACPI powerdown (Pocketdroid falls back to QMP quit). Prebuilt old images live in
+  each user's local cache only; they are not uploaded with releases yet.
+- `v0.1.0` does not contain Phase 5 or this old-image work; nothing is pushed for it yet. The old-image
+  commit, review fixes, all-version test/prebuilt changes and docs are committed locally.
 
 ## Next
-- Review and commit this old Android images work (Phase 5 commit is already local); push and build new
-  release assets when the user asks (`v0.1.0` lacks both).
-- Test more old images on DELL (5.1-rc1, 6.0-r3, 7.1-r5, 8.1-r6, CM-x86 14.1-r5) and the experimental
-  1.6–4.3 entries; record which boot and adjust the installer if a screen differs.
+- Push and build new release assets (including prebuilt old images if the user wants them hosted) when the
+  user asks.
 - Add prebuilt image sources for Android 10–15 when available; CM-x86 13.0 needs a published SHA-256.
 - Continue Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), macOS
   build/test and GPU acceleration (D-028).

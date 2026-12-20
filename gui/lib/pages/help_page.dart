@@ -27,7 +27,7 @@ class HelpPage extends StatelessWidget {
                 icon: Icons.phone_android,
                 title: 'What is Pocketdroid?',
                 body:
-                    'Pocketdroid runs LineageOS (Android) in a virtual machine on your PC. Each Android is separate and has its own apps and data. It is free, has no ads and sends no information anywhere.',
+                    'Pocketdroid runs LineageOS and old Android-x86/CM-x86 versions (Android) in a virtual machine on your PC. Each Android is separate and has its own apps and data. It is free, has no ads and sends no information anywhere.',
               ),
               _HelpCard(
                 icon: Icons.auto_fix_high,
@@ -40,6 +40,12 @@ class HelpPage extends StatelessWidget {
                 title: 'If automatic setup did not finish',
                 body:
                     'Start the Android in a window. Finish the welcome screen by hand (you can skip Google and Wi-Fi). Then open Settings > About phone and tap Build number 7 times. Open Settings > System > Developer options and turn on USB debugging. When Android asks "Allow USB debugging?", tick "Always allow from this computer" and tap Allow. You can then press Finish setup on the Android card to try the automatic steps again.',
+              ),
+              _HelpCard(
+                icon: Icons.history,
+                title: 'Old Android images (4.4-9.0 and experimental 1.6-4.3)',
+                body:
+                    'Old images use Android-x86 or CM-x86 ISO files with legacy BIOS boot and 800x600 graphics. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the Android-x86 boot menu. Old images have no automatic welcome screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. Experimental builds may not boot.',
               ),
               _HelpCard(
                 icon: Icons.desktop_windows_outlined,
@@ -63,7 +69,7 @@ class HelpPage extends StatelessWidget {
                 icon: Icons.info_outline,
                 title: 'About',
                 body:
-                    'Pocketdroid is free software under the GPL-3.0-or-later license. It uses QEMU and LineageOS. This app is AI-assisted and lightly reviewed by a human; read the license and test it in a sandbox first if you need strong safety.',
+                    'Pocketdroid is free software under the GPL-3.0-or-later license. It uses QEMU, LineageOS and Android-x86/CM-x86 images. This app is AI-assisted and lightly reviewed by a human; read the license and test it in a sandbox first if you need strong safety.',
               ),
             ],
           ),

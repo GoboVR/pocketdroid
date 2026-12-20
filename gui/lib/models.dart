@@ -172,6 +172,7 @@ class InstanceInfo {
     required this.headless,
     required this.accel,
     this.media = 'disk',
+    this.experimental = false,
   });
 
   final String id;
@@ -198,8 +199,17 @@ class InstanceInfo {
   final String? accel;
   /// `disk` for normal LineageOS images, `iso` for old Android-x86 images.
   final String media;
+  final bool experimental;
 
   bool get isLegacyIso => media == 'iso';
+
+  /// The 4.4 and 5.1 Android-x86 ISOs are 32-bit x86 images even though QEMU x86_64 runs them.
+  String get archName {
+    if (version == 'android-x86-4.4' || version == 'android-x86-5.1') {
+      return '32-bit';
+    }
+    return arch;
+  }
 
   String get versionName {
     if (version.startsWith('lineage-')) {
@@ -262,6 +272,7 @@ class InstanceInfo {
       headless: json['headless'] as bool?,
       accel: json['accel'] as String?,
       media: json['media'] as String? ?? 'disk',
+      experimental: json['experimental'] as bool? ?? false,
     );
   }
 }

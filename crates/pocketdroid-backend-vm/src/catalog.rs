@@ -16,6 +16,8 @@ pub const IMAGE_LICENSE: &str = "GPL-3.0";
 pub const ANDROID_X86_REPO: &str = "https://archive.org/details/android-x86-some-releases";
 pub const ANDROID_X86_LICENSE: &str = "Apache-2.0";
 
+/// Android-x86 releases hosted on SourceForge.
+pub const ANDROID_X86_SOURCEFORGE_REPO: &str = "https://sourceforge.net/projects/android-x86/files/";
 /// Archive copies of the CM-x86 ISO releases.
 pub const CM_X86_REPO: &str = "https://archive.org/details/sjarb_cm14.1r5";
 pub const CM_X86_LICENSE: &str = "Apache-2.0";
@@ -51,10 +53,6 @@ pub struct ImageAsset {
     pub kind: ImageKind,
     pub notes: &'static [&'static str],
 }
-
-const GH: &str = "https://github.com/jqssun/android-lineage-qemu/releases/download";
-const AX: &str = "https://archive.org/download/android-x86-some-releases";
-const CM: &str = "https://archive.org/download/sjarb_cm14.1r5";
 
 pub const IMAGES: &[ImageAsset] = &[
     ImageAsset {
@@ -406,13 +404,6 @@ pub const IMAGES: &[ImageAsset] = &[
     },
 ];
 
-#[allow(dead_code)]
-const _: &str = GH;
-#[allow(dead_code)]
-const _: &str = AX;
-#[allow(dead_code)]
-const _: &str = CM;
-
 /// The guest architecture for this host.
 pub fn host_guest_arch() -> &'static str {
     #[cfg(target_arch = "aarch64")]
@@ -456,6 +447,9 @@ pub fn versions_for_arch(arch: &str) -> Vec<VersionInfo> {
             let repo = match a.kind {
                 ImageKind::UefiQcow2Zip => IMAGE_REPO,
                 ImageKind::LegacyIso if a.family == "CM-x86" => CM_X86_REPO,
+                ImageKind::LegacyIso if a.url.starts_with("https://sourceforge.net/") => {
+                    ANDROID_X86_SOURCEFORGE_REPO
+                }
                 ImageKind::LegacyIso => ANDROID_X86_REPO,
             };
             let license = match a.kind {

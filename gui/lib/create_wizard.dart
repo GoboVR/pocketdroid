@@ -74,7 +74,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
     final version = _versionId;
     if (version == null) {
       setState(() {
-        _error = 'Choose a LineageOS version first.';
+        _error = 'Choose an Android version first.';
         _fix = null;
       });
       return;
@@ -149,6 +149,8 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
   Widget _buildForm(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final versions = c.versions;
+    final selectedVersion = versions.where((v) => v.id == _versionId);
+    final isIso = selectedVersion.isNotEmpty && selectedVersion.first.kind == 'iso';
     return Form(
       key: _formKey,
       child: Column(
@@ -227,7 +229,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            c.error ?? 'Loading LineageOS versions…',
+                            c.error ?? 'Loading Android versions…',
                           ),
                         ),
                         TextButton(
@@ -261,6 +263,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
               ],
             ),
           ),
+          if (!isIso) ...[
           const SizedBox(height: 16),
           _Section(
             title: 'Screen shape',
@@ -367,9 +370,10 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 16),
           _Section(
-            title: 'Set up Android',
+            title: isIso ? 'Install Android' : 'Set up Android',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -377,9 +381,15 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
                   contentPadding: EdgeInsets.zero,
                   value: _autoSetup,
                   onChanged: (v) => setState(() => _autoSetup = v),
-                  title: const Text('Set up Android automatically'),
-                  subtitle: const Text(
-                    'Finishes the welcome screen, turns on USB debugging and applies the choices above. Takes a few minutes on first use.',
+                  title: Text(
+                    isIso
+                        ? 'Install Android automatically'
+                        : 'Set up Android automatically',
+                  ),
+                  subtitle: Text(
+                    isIso
+                        ? 'Downloads the ISO, installs Android to the virtual disk with the legacy BIOS installer and finishes the first setup. Takes a few minutes on first use. Turn it off to install by hand in a window.'
+                        : 'Finishes the welcome screen, turns on USB debugging and applies the choices above. Takes a few minutes on first use.',
                   ),
                 ),
                 if (!c.prefs.simpleMode) ...[
@@ -785,11 +795,31 @@ class _ResultViewState extends State<_ResultView> {
     final result = widget.result;
     final setup = result.setup;
     final name = result.instance.name;
+    final legacy = result.instance.isLegacyIso;
     final String title;
     final String message;
     final IconData icon;
     final Color iconColor;
-    if (setup == null) {
+    if (legacy) {
+      if (setup == null) {
+        title = '"$name" was created.';
+        message =
+            'Automatic install was skipped. Start it in a window and choose Installation in the Android-x86 boot menu. Then finish the Android welcome screen once.';
+        icon = Icons.info_outline;
+        iconColor = scheme.primary;
+      } else if (setup.done) {
+        title = '"$name" is installed.';
+        message = '${setup.message}\n\nStart it any time with the Start button.';
+        icon = Icons.check_circle;
+        iconColor = scheme.primary;
+      } else {
+        title = '"$name" was created, but Android was not installed.';
+        message =
+            '${setup.message}\n\nStart it in a window and install Android by hand, then finish the welcome screen.';
+        icon = Icons.warning_amber_rounded;
+        iconColor = scheme.error;
+      }
+    } else if (setup == null) {
       title = '"$name" was created.';
       message =
           'Automatic setup was skipped. Start it in a window and finish the Android welcome screen once, then turn on USB debugging. The Finish setup button on its card can also help.';

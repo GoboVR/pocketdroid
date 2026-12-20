@@ -470,8 +470,38 @@ still has LineageOS 23.2 and 24.0 only.
   auto-installed to a ~1.33 GB disk and headless start from disk ran (adb was offline 45 s after first boot;
   welcome screen not finished). `clone` copied an ISO instance and `delete` removed it. Flutter
   `flutter analyze --no-pub` was clean and 20 tests passed (3 skipped) on DELL.
-- **Limits:** only Android-x86 4.4-r5, 7.1-r5 and 9.0-r2 automatic installs are tested; 5.1, 6.0, 8.1,
-  CM-x86 14.1 and experimental 1.6–4.3 remain catalog-only and may need a manual install when their screens
-  differ.
-  Old images use 800×600, have no Google apps and no automatic setup. Windows legacy boot and macOS are
-  untested. The GUI old-image text and chips were not clicked through in a real desktop window.
+- **Review and completion (2026-12-19, later):** all 12 old catalog entries now auto-install on DELL KVM
+  (Android-x86 1.6, 2.2, 3.2, 4.0, 4.3, 4.4, 5.1, 6.0, 7.1, 8.1, 9.0; CM-x86 14.1). The installer flow is
+  selected by version (`Flow` in `legacy.rs`): old 1.6–4.3 have the Create/Modify entry selected first, no
+  GPT/EFI question, Yes-by-default format and GRUB, and read-write default No on 2.2/3.2/4.0; 6.0 has the old
+  partition list plus GPT, no EFI in SeaBIOS, and read-write default No; 4.4/5.1/8.1/9.0/CM use the newer
+  partition list and questions. The GRUB wait ignores the 70-column formatting progress dialog
+  (`question_dialog`). A failed install resets `userdata.qcow2`; installed detection requires GRUB boot code
+  plus an ext superblock, not just a partition table. After an automatic install the installed disk is saved
+  as a local prebuilt image (`prebuilt/<key>.qcow2`, keyed by ISO SHA-256/version/arch/storage in
+  `ready_image.rs`); `setup` copies a matching prebuilt image and skips the installer. Generated prebuilt
+  images for all 12 old catalog versions (Android-x86 1.6–9.0 and CM-x86 14.1) and verified a fresh
+  Android-x86 4.3 instance copied it in under 1 s and reported installed. Headless boot checks: all ran
+  from the installed disk; Android-x86 4.3 booted fully (`Android: 4.3`, `Booted: yes`), the others stayed
+  `still starting` because adb is off until their manual welcome screen. GUI release on DELL (XWayland)
+  showed Experimental, Not installed/Installed, Install Android and `Old image 800×600`; wizard/result/help
+  wording updated, Experimental chip added to instance cards and 32-bit label for 4.4/5.1; Flutter analyze
+  clean, 21 tests pass (3 skipped); Rust 27 backend + 17 core tests pass (new WHPX CPU-model test included).
+- **Limits:** all old versions install automatically on Linux KVM; experimental 1.6–4.3 may still fail to
+  finish boot or run modern apps, and welcome screens were not finished (adb stays offline). Prebuilt old
+  images are local cache files, not hosted release assets yet.
+  Old images use 800×600, have no Google apps and no automatic setup. Windows legacy boot/installer timing
+  is covered by D-036; macOS is untested.
+
+## D-036 — Legacy BIOS images on Windows WHPX use the Westmere CPU model (2026-12-19)
+**Test finding.** On the ROG (Windows 11, QEMU 11.1.0, WHPX) the old Android-x86 installer kernel stopped
+with `WHPX: Unexpected VP exit code 4` after the install menu when the legacy QEMU args used `-cpu host`
+(and with `-cpu max`). QMP tests showed `-cpu qemu64`, `-cpu Westmere` and `-cpu Nehalem` stay up after the
+install-menu key; the QEMU WHPX issue reports (#1043, #858) describe the same crash with `-cpu host`/`max`
+and CPU-model workarounds.
+- **Decision:** `build_legacy_args` keeps `-cpu max` for TCG and `-cpu host` for KVM/HVF, and uses
+  `-cpu Westmere` when `accel = whpx`. Android-x86 4.4 and 1.6 automatic installs, a 4.4 prebuilt copy and a
+  4.4 headless start then passed on the ROG. Modern UEFI args still use `-cpu host` (the ROG LineageOS WHPX
+  tests pass with it).
+- **Consequences:** old BIOS images work on Windows WHPX. Westmere lacks only very new CPU features these
+  images do not use, and QEMU may print a harmless `arat` feature warning. macOS legacy timing is untested.
