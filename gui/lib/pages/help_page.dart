@@ -54,6 +54,12 @@ class HelpPage extends StatelessWidget {
                     'Open the Apps page to see the user apps in a running Android. You can open an app, install an .apk file from this PC (type its full path), or uninstall an app. Uninstalling removes the app and its data. A stopped Android shows no apps until you start it.',
               ),
               _HelpCard(
+                icon: Icons.extension,
+                title: 'Add-ons: GApps, microG, Magisk and SuperSU',
+                body:
+                    'Open the Add-ons page to see the add-on state of a running Android. Install steps and remove steps open only after you confirm, and you can copy them. The steps are manual in this version. GApps and microG are creation-time choices and cannot be added to an existing Android. The GApps name shows its build, for example GApps (OpenGApps) on Android 4.4 to 11 or GApps (MindTheGapps) on Android 16 and 17. Magisk is the recommended root option for Android 7.0 and newer and needs a patched boot image. SuperSU is the older root option for Android 2.3 to 7.1 and needs a ZIP sideload in recovery. On Android 7.0 and 7.1 both work, but Magisk is recommended because it is still maintained. Add-ons that do not work on the Android version are grayed out under Unsupported on this Android Version.',
+              ),
+              _HelpCard(
                 icon: Icons.desktop_windows_outlined,
                 title: 'Window and background',
                 body:

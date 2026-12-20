@@ -7,6 +7,7 @@ use clap::Parser;
 use cli::{Cli, Cmd};
 use pocketdroid_backend_vm::backend::{list_with_state, resolve};
 use pocketdroid_backend_vm::VmBackend;
+use pocketdroid_core::addons;
 use pocketdroid_core::adb;
 use pocketdroid_core::backend::{Backend, CreateRequest, HostCheck, ProgressEvent, StartMode, StartOptions};
 use pocketdroid_core::config::Store;
@@ -16,6 +17,7 @@ use pocketdroid_core::instance::{
 };
 use pocketdroid_core::qemu_setup;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -323,6 +325,12 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Adb { instance, args } => cmd_adb_like(&backend, &instance, AdbKind::Raw(args), json),
         Cmd::Install { instance, file } => cmd_install(&backend, &instance, &file, json),
         Cmd::Apps { instance } => cmd_apps(&backend, &instance, json),
+        Cmd::Addons { instance } => cmd_addons(&backend, &instance, json),
+        Cmd::Addon {
+            instance,
+            addon,
+            action,
+        } => cmd_addon(&backend, &instance, &addon, &action, yes, json),
         Cmd::Launch { instance, package } => cmd_launch(&backend, &instance, &package, json),
         Cmd::Uninstall { instance, package } => {
             cmd_uninstall(&backend, &instance, &package, yes, json)
@@ -1152,6 +1160,196 @@ fn cmd_apps(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
     for p in packages {
         println!("{p}");
     }
+    Ok(())
+}
+
+fn cmd_addons(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
+    let (name, adb_bin, serial) = running_adb(backend, instance, json)?;
+    let all_args = ["shell", "pm", "list", "packages"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let (ok, out, err) = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &all_args,
+        Duration::from_secs(20),
+    )?;
+    if !ok {
+        return Err(adb_failure(&name, &err));
+    }
+    let all: BTreeSet<String> = adb::parse_pm_list_packages(&out).into_iter().collect();
+    let system_args = ["shell", "pm", "list", "packages", "-s"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let (ok_s, out_s, err_s) = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &system_args,
+        Duration::from_secs(20),
+    )?;
+    if !ok_s {
+        return Err(adb_failure(&name, &err_s));
+    }
+    let system: BTreeSet<String> = adb::parse_pm_list_packages(&out_s)
+        .into_iter()
+        .collect();
+    let magisk_probe = if all.contains("com.topjohnwu.magisk") {
+        None
+    } else {
+        let mag_args = ["shell", "magisk", "-v"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>();
+        let (ok_m, out_m, _) = adb::adb_output_timeout(
+            &adb_bin,
+            &serial,
+            &mag_args,
+            Duration::from_secs(5),
+        )?;
+        if ok_m {
+            Some(out_m)
+        } else {
+            None
+        }
+    };
+    let sdk_args = ["shell", "getprop", "ro.build.version.sdk"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let sdk_from_adb = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &sdk_args,
+        Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|(ok, _, _)| *ok)
+    .and_then(|(_, out, _)| out.trim().parse::<u32>().ok());
+    let release_args = ["shell", "getprop", "ro.build.version.release"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let release_from_adb = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &release_args,
+        Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|(ok, _, _)| *ok)
+    .map(|(_, out, _)| out.trim().to_string())
+    .unwrap_or_default();
+    let fallback = resolve(backend, instance)
+        .ok()
+        .and_then(|cfg| addons::android_sdk_for_version(&cfg.version_id));
+    let sdk = sdk_from_adb.or_else(|| fallback.map(|(s, _)| s));
+    let release = if release_from_adb.is_empty() {
+        fallback.map(|(_, r)| r.to_string()).unwrap_or_default()
+    } else {
+        release_from_adb
+    };
+    let states = addons::statuses(&all, &system, magisk_probe.as_deref(), sdk, &release);
+    if json {
+        print_json(&json!({"ok": true, "instance": name, "addons": states}));
+        return Ok(());
+    }
+    println!("Add-ons on \"{name}\":");
+    for a in states.iter().filter(|a| a.supported) {
+        println!(
+            "  {}: {}",
+            a.name,
+            if a.installed { "installed" } else { "not installed" }
+        );
+        println!("      {}", a.detail);
+    }
+    let unsupported: Vec<_> = states.iter().filter(|a| !a.supported).collect();
+    if !unsupported.is_empty() {
+        println!("Unsupported on this Android Version:");
+        for a in unsupported {
+            println!(
+                "  {}: {}",
+                a.name,
+                if a.installed { "installed" } else { "not installed" }
+            );
+            println!("      {}", a.detail);
+            println!("      {}", a.support_note);
+        }
+    }
+    println!("Use `pocketdroid addon \"{name}\" <gapps|microg|magisk|supersu> install` or `remove` to see the steps.");
+    Ok(())
+}
+
+fn cmd_addon(
+    backend: &VmBackend,
+    instance: &str,
+    addon: &str,
+    action: &str,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let cfg = resolve(backend, instance)?;
+    let def = addons::find_addon(addon).ok_or_else(|| {
+        PdError::new(
+            "invalid_args",
+            format!("There is no add-on named \"{addon}\"."),
+        )
+        .with_fix("Use gapps, microg, magisk or supersu. See `pocketdroid addons <instance>`.")
+    })?;
+    let sdk = addons::android_sdk_for_version(&cfg.version_id).map(|(s, _)| s);
+    let display = addons::display_name(def, sdk);
+    let warning = addons::warning_for(def, sdk);
+    let action = action.trim().to_ascii_lowercase();
+    let steps = match action.as_str() {
+        "install" => def.install_steps,
+        "remove" => def.remove_steps,
+        _ => {
+            return Err(PdError::new(
+                "invalid_args",
+                format!("\"{action}\" is not install or remove."),
+            )
+            .with_fix("Use `install` or `remove`."));
+        }
+    };
+    if !yes {
+        let question = format!(
+            "Show the {action} steps for {} on \"{}\"? Pocketdroid will not change Android. [y/N] ",
+            display, cfg.name
+        );
+        if !confirm(&question)? {
+            if json {
+                print_json(&json!({
+                    "ok": true,
+                    "addon": def.id,
+                    "action": action,
+                    "cancelled": true
+                }));
+            } else {
+                println!("Cancelled. Android was not changed.");
+            }
+            return Ok(());
+        }
+    }
+    if json {
+        print_json(&json!({
+            "ok": true,
+            "addon": def.id,
+            "action": action,
+            "steps": steps,
+            "cancelled": false
+        }));
+        return Ok(());
+    }
+    println!(
+        "{}: {action} steps for \"{}\"",
+        display, cfg.name
+    );
+    println!("Warning: {}", warning);
+    for (i, step) in steps.iter().enumerate() {
+        println!("  {}. {step}", i + 1);
+    }
+    println!("These steps are manual. Pocketdroid did not change Android.");
     Ok(())
 }
 

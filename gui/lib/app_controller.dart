@@ -234,6 +234,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<List<AddonInfo>> listAddons(String name) async {
+    return service.addons(name);
+  }
+
   Future<void> updatePrefs(AppPrefs newPrefs) async {
     _prefs = newPrefs;
     notifyListeners();

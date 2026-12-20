@@ -673,9 +673,37 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   the top-bar refresh, the page showed `GuiApps (stopped)` with `Start "GuiApps" first...` and disabled
   action buttons. The old Android-x86 4.4 test image hung in its package manager during install, so the
   final GUI test used LineageOS 24.0. All test instances, homes, screenshots and temp files were removed.
-- **Remaining for Phase 6:** Add-ons page (GApps/microG/Magisk state and manual, confirmed install steps),
-  tray and notifications, per-app windows, flutter_rust_bridge (D-029), macOS build/test, GPU acceleration,
-  and the 1.0 release (version bump, remove or replace `v0.1.0`).
+#### Add-ons page and SuperSU (2026-12-20)
+- **Add-ons page:** added an Add-ons section to the GUI with an instance dropdown, state cards for GApps,
+  microG, Magisk and SuperSU, and **Install steps** / **Remove steps** buttons that open a confirm dialog
+  with the warning, numbered steps, Cancel and Copy steps (clipboard). Stopped or paused instances show a
+  plain message. Install and remove are manual steps only; the page does not change Android.
+- **CLI:** `pocketdroid addons <instance>` reports states plus `supported` / `support_note` (JSON), and
+  `pocketdroid addon <instance> <gapps|microg|magisk|supersu> install|remove` asks first (or `--yes`) and
+  prints the steps. It reads the Android SDK/release through adb, with the catalog version map as fallback.
+  Magisk detection requires `com.topjohnwu.magisk` or `:MAGISK` in `magisk -v` output (so the `not found`
+  error no longer counts as installed); SuperSU is detected by `eu.chainfire.supersu`.
+- **Names and compatibility (D-039):** GApps shows its build in parentheses: `GApps (OpenGApps)` on Android
+  4.4–11 (SDK 19–30) and `GApps (MindTheGapps)` on Android 16–17 (SDK 36–37). microG needs Android 4.4+;
+  Magisk needs Android 7.0+; SuperSU v2.82 supports Android 2.3–7.1 and its steps give the official ZIP URL
+  and `adb sideload` in a custom recovery. On Android 7.0–7.1, where both Magisk and SuperSU work, SuperSU
+  adds: "Not recommended for this Android version: Magisk is still maintained and supports it." Unsupported
+  add-ons are grayed out (55% opacity, disabled buttons) under **Unsupported on this Android Version** at the
+  bottom.
+- **Tests:** core add-on tests cover detection and all compatibility ranges, including SuperSU detection and
+  the both-supported warning. `cargo test --workspace` passed on jarvis/DELL (27 backend + 26 core); Flutter
+  `analyze --no-pub` was clean and `test --no-pub` passed 28 tests (3 skipped).
+- **Real GUI test (2026-12-20, DELL, Linux release GUI, Android-x86 4.4.4 prebuilt image, KVM):** the running
+  `GuiAdd` instance showed `GApps (OpenGApps)` Installed + Creation only (the image has built-in GApps), microG
+  Not installed + Creation only, SuperSU supported at the top, and Magisk grayed out under **Unsupported on
+  this Android Version** with "Magisk needs Android 7.0 or newer. This Android runs Android 4.4.4." and
+  disabled buttons. **Install steps** for SuperSU showed the download URL and sideload steps; **Copy steps**
+  put the steps on the KDE clipboard. After **Stop** and the top-bar refresh, the page showed `GuiAdd
+  (stopped)`, the start-first message and disabled Refresh. The both-supported SuperSU warning on Android
+  7.0/7.1 was covered by unit/widget tests, not the real GUI. No add-on was installed or removed; all test
+  data and temp files were removed.
+- **Remaining for Phase 6:** tray and notifications, per-app windows, flutter_rust_bridge (D-029), macOS
+  build/test, GPU acceleration, and the 1.0 release (version bump, remove or replace `v0.1.0`).
 
 ### Known limits
 - Every catalog old version installs automatically on DELL KVM (all 12 entries). Zorin OS KVM and ROG WHPX
@@ -685,18 +713,23 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   not finished (adb stays offline until they are). macOS legacy timing is untested.
 - Android 10–15 have no prebuilt image and CM-x86 13.0 is not listed (no published SHA-256), so the current
   range is 4.4–9.0 old images + LineageOS 16/17.
-- Old images have no automatic welcome-screen setup, no Google apps, 800×600 graphics and a ~15 s stop when
-  Android does not answer ACPI powerdown (Pocketdroid falls back to QMP quit). Prebuilt old images live in
-  each user's local cache only; they are not uploaded with releases yet.
+- Old images have no automatic welcome-screen setup, 800×600 graphics and a ~15 s stop when Android does
+  not answer ACPI powerdown (Pocketdroid falls back to QMP quit). Some old images (for example Android-x86
+  4.4.4) include Google apps already; the Add-ons page shows that state. Prebuilt old images live in each
+  user's local cache only; they are not uploaded with releases yet.
 - The repository is private until the 1.0 release (D-037). `v0.1.0` does not contain Phase 5 or the
   old-image work; nothing new is pushed yet.
 - The Apps page shows package names only and needs a running instance with adb; Install APK uses a typed
   path, not a file picker. Install APK was not tested in the real GUI on an old Android-x86 image (the 4.4
   test image package manager hung); the Apps real GUI test used LineageOS 24.0.
+- The Add-ons page only shows states and manual steps; it never changes Android. SuperSU steps need a custom
+  recovery that Pocketdroid does not provide yet. Compatibility is fixed in code: GApps `OpenGApps` on
+  Android 4.4–11 and `MindTheGapps` on Android 16–17, microG on Android 4.4+, Magisk on Android 7.0+,
+  SuperSU v2.82 on Android 2.3–7.1. The real GUI test used Android-x86 4.4.4; the SuperSU warning on Android
+  7.0/7.1 was covered by unit/widget tests only.
 
 ## Next
-- Build the Add-ons page: show GApps/microG/Magisk options for an instance and install/remove steps with
-  plain preview and confirm; then tray and notifications, per-app windows and flutter_rust_bridge (D-029).
+- Build tray and notifications, per-app windows and flutter_rust_bridge (D-029).
 - Add prebuilt image sources for Android 10–15 when available; CM-x86 13.0 needs a published SHA-256.
 - Finish with the 1.0 release: bump versions, remove or replace the hidden `v0.1.0` release, make the repo
   public and build release assets (including hosted prebuilt old images if the user wants them).

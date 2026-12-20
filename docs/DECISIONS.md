@@ -534,3 +534,46 @@ release as **1.0**.
   was not clicked through in a real desktop window yet.
 - **Consequences:** the Apps page needs a running instance with adb working; old images without USB debugging
   show the adb setup hint. Installing an APK still uses a typed path until a file picker is added.
+
+## D-039 — Add-ons page with manual steps; SuperSU for older Android versions (2026-12-20)
+**User instructions.** (1) Add an Add-ons page for GApps, microG and Magisk: show the state for an instance
+and add confirmed install and remove steps, test it in the real GUI on DELL, and commit locally when it
+passes. (2) Add SuperSU as a root add-on with the official ZIP download
+(`https://supersuroot.org/downloads/SuperSU-v2.82-201705271822.zip`); it is sideloaded in recovery. Magisk
+needs Android 7.0 or newer, so SuperSU covers older versions. When both are supported, SuperSU must warn
+that it is not recommended because Magisk is still maintained. When an add-on does not support the Android
+version, gray it out at the bottom under **Unsupported on this Android Version**. (3) The GApps name must
+show the GApps build in parentheses, for example `GApps (OpenGApps)`.
+- **CLI:** `pocketdroid addons <instance>` reads package lists, `magisk -v`, and the Android SDK/release
+  through adb (with the catalog mapping as fallback) and reports `supported` and `support_note` in JSON.
+  `pocketdroid addon <instance> <gapps|microg|magisk|supersu> install|remove` asks first (or `--yes`),
+  prints/copies the steps, and never changes Android. State detection: GApps if system
+  `com.google.android.gms` or `com.android.vending`; microG if `com.google.android.gms` is a user package
+  and GApps is absent; Magisk if `com.topjohnwu.magisk` or `magisk -v` contains `:MAGISK` (not the
+  `not found` error text); SuperSU if `eu.chainfire.supersu`.
+- **GUI:** new **Add-ons** section with the same child-panel pattern as the Apps page. Shows state chips and
+  Install steps / Remove steps buttons; a confirm dialog shows the warning and numbered steps with Cancel and
+  Copy steps (copies to the clipboard). Stopped/paused instances show a plain message. Supported add-ons are
+  shown first; unsupported ones are grayed out (55% opacity, disabled buttons, reason note) in a section
+  titled **Unsupported on this Android Version** at the bottom.
+- **Compatibility (fixed in code):** GApps is creation-only (D-020) and named `GApps (OpenGApps)` on Android
+  4.4–11 (SDK 19–30) and `GApps (MindTheGapps)` on Android 16–17 (SDK 36–37, community x86_64 build); it is
+  unsupported elsewhere. microG is creation-only and supported on SDK 19+ (Android 4.4+, current GmsCore
+  minSdk 19). Magisk is supported on SDK 24+ (Android 7.0+). SuperSU v2.82 is supported on SDK 9–25
+  (Android 2.3–7.1); its steps give the official ZIP URL and `adb sideload` in a custom recovery. This
+  extends D-016: Magisk stays the recommended root option; SuperSU is the legacy option for older Android.
+- **SuperSU warning:** on Android 7.0–7.1 (SDK 24–25) both root options are supported, so the SuperSU warning
+  adds: "Not recommended for this Android version: Magisk is still maintained and supports it." On Android
+  4.4–6.0 the warning does not include that sentence. Android 8.1+ moves SuperSU to the unsupported section.
+- **Tests:** core add-on tests (27 backend + 26 core Rust tests passed on jarvis/DELL, including compatibility
+  ranges, SuperSU detection and warning). Flutter `analyze --no-pub` was clean and `test --no-pub` passed 28
+  tests (3 skipped) on the DELL. The real DELL Linux release GUI test used the Android-x86 4.4.4 prebuilt
+  image (built-in GApps): it showed `GApps (OpenGApps)` installed, microG not installed, SuperSU supported at
+  the top, and Magisk grayed out under **Unsupported on this Android Version** with the Android 7.0 note. The
+  SuperSU install dialog showed the download URL and sideload steps; Copy steps put the steps on the KDE
+  clipboard. After Stop and refresh, the page showed the stopped message and disabled Refresh. The both-
+  supported warning on Android 7.0/7.1 was covered by unit/widget tests, not the real GUI.
+- **Consequences:** add-ons need a running instance with adb; the page only shows states and manual steps in
+  this version. SuperSU install needs a custom recovery that Pocketdroid does not provide yet. Compatibility
+  ranges and builds are constants in `pocketdroid-core/src/addons.rs`; update them when a catalog version or
+  GApps build changes. The old 4.4 image had GApps already installed; no add-on was installed or removed.

@@ -337,6 +337,59 @@ class InstalledApp {
   }
 }
 
+class AddonInfo {
+  const AddonInfo({
+    required this.id,
+    required this.name,
+    required this.summary,
+    required this.warning,
+    required this.installed,
+    required this.state,
+    required this.detail,
+    required this.creationOnly,
+    required this.installSteps,
+    required this.removeSteps,
+    this.supported = true,
+    this.supportNote = '',
+  });
+
+  final String id;
+  final String name;
+  final String summary;
+  final String warning;
+  final bool installed;
+  final String state;
+  final String detail;
+  final bool creationOnly;
+  final bool supported;
+  final String supportNote;
+  final List<String> installSteps;
+  final List<String> removeSteps;
+
+  factory AddonInfo.fromJson(Map<String, dynamic> json) {
+    List<String> strings(Object? value) {
+      return (value as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(growable: false);
+    }
+
+    return AddonInfo(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      summary: json['summary'] as String? ?? '',
+      warning: json['warning'] as String? ?? '',
+      installed: json['installed'] as bool? ?? false,
+      state: json['state'] as String? ?? 'not_installed',
+      detail: json['detail'] as String? ?? '',
+      creationOnly: json['creation_only'] as bool? ?? false,
+      supported: json['supported'] as bool? ?? true,
+      supportNote: json['support_note'] as String? ?? '',
+      installSteps: strings(json['install_steps']),
+      removeSteps: strings(json['remove_steps']),
+    );
+  }
+}
+
 class PocketdroidInfo {
   const PocketdroidInfo({
     required this.version,

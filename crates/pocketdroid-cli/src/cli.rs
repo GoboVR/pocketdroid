@@ -164,6 +164,18 @@ pub enum Cmd {
         package: String,
     },
 
+    /// Show the state of GApps, microG, Magisk and SuperSU on a running Android instance
+    Addons { instance: String },
+
+    /// Show the manual install or remove steps for an add-on after you confirm
+    Addon {
+        instance: String,
+        /// Add-on id: gapps, microg, magisk or supersu
+        addon: String,
+        /// What to show: install or remove
+        action: String,
+    },
+
     /// Copy a file or folder into Android
     Push {
         instance: String,

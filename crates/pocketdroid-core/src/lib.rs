@@ -2,6 +2,7 @@
 //! Pocketdroid core: shared by the CLI and the GUI.
 
 pub mod adb;
+pub mod addons;
 pub mod archive;
 pub mod backend;
 pub mod config;

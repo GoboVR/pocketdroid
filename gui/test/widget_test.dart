@@ -67,6 +67,7 @@ class FakeService implements PocketdroidService {
   late DoctorReport doctorValue;
   List<InstanceInfo> instancesValue = [];
   List<InstalledApp> appsValue = [];
+  List<AddonInfo> addonsValue = [];
   String? lastLaunched;
   String? lastUninstalled;
   String? lastApkPath;
@@ -210,6 +211,9 @@ class FakeService implements PocketdroidService {
   Future<void> installApk(String name, String path) async {
     lastApkPath = path;
   }
+
+  @override
+  Future<List<AddonInfo>> addons(String name) async => List.of(addonsValue);
 
   InstanceInfo _update(
     String name,
@@ -583,6 +587,195 @@ void main() {
       find.textContaining('Start "Work" first.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('add-ons page shows states and confirms install and remove steps', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Work', running: true)];
+    service.addonsValue = const [
+      AddonInfo(
+        id: 'gapps',
+        name: 'GApps (OpenGApps)',
+        summary: 'Google Play services and the Play Store.',
+        warning: 'Community package.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'No Google apps were found on this Android.',
+        creationOnly: true,
+        installSteps: ['Choose GApps when you create an Android.'],
+        removeSteps: ['Delete the Android and create a new one.'],
+      ),
+      AddonInfo(
+        id: 'microg',
+        name: 'microG',
+        summary: 'microG, F-Droid and Aurora Store.',
+        warning: 'Creation-time choice.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'No microG services were found on this Android.',
+        creationOnly: true,
+        installSteps: ['Choose microG when you create an Android.'],
+        removeSteps: ['Delete the Android and create a new one.'],
+      ),
+      AddonInfo(
+        id: 'magisk',
+        name: 'Magisk',
+        summary: 'Root access with Magisk.',
+        warning: 'Root gives apps full control of Android.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'Magisk is not installed on this Android.',
+        creationOnly: false,
+        installSteps: ['Patch the boot image with Magisk.'],
+        removeSteps: ['Use Complete Uninstall in the Magisk app.'],
+      ),
+      AddonInfo(
+        id: 'supersu',
+        name: 'SuperSU',
+        summary: 'Root access with SuperSU.',
+        warning:
+            'Root gives apps full control of Android. Not recommended for this Android version: Magisk is still maintained and supports it.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'SuperSU is not installed on this Android.',
+        creationOnly: false,
+        installSteps: ['Sideload SuperSU in recovery.'],
+        removeSteps: ['Use Full unroot in the SuperSU app.'],
+      ),
+    ];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Add-ons').first);
+    await tester.pumpAndSettle();
+    expect(find.text('GApps (OpenGApps)'), findsOneWidget);
+    expect(find.text('microG'), findsOneWidget);
+    expect(find.text('Magisk'), findsOneWidget);
+    expect(find.text('SuperSU'), findsOneWidget);
+    expect(find.text('Not installed'), findsNWidgets(4));
+    expect(find.text('Creation only'), findsNWidgets(2));
+    expect(find.text('Unsupported on this Android Version'), findsNothing);
+
+    final ssInstall = find.byKey(const ValueKey('addon-install-supersu'));
+    await tester.ensureVisible(ssInstall);
+    await tester.pumpAndSettle();
+    await tester.tap(ssInstall);
+    await tester.pumpAndSettle();
+    expect(find.text('Install SuperSU on "Work"?'), findsOneWidget);
+    expect(find.textContaining('Not recommended for this Android version'), findsWidgets);
+    expect(find.textContaining('Sideload SuperSU in recovery'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('addon-steps-cancel')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sideload SuperSU in recovery'), findsNothing);
+
+    final gappsRemove = find.byKey(const ValueKey('addon-remove-gapps'));
+    await tester.ensureVisible(gappsRemove);
+    await tester.pumpAndSettle();
+    await tester.tap(gappsRemove);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove GApps (OpenGApps) on "Work"?'), findsOneWidget);
+    expect(find.textContaining('Delete the Android'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('addon-steps-copy')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Copied the remove steps'), findsOneWidget);
+  });
+
+  testWidgets('add-ons page puts unsupported add-ons in a grayed-out category', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Old', running: true)];
+    service.addonsValue = const [
+      AddonInfo(
+        id: 'gapps',
+        name: 'GApps (OpenGApps)',
+        summary: 'Google Play services and the Play Store.',
+        warning: 'OpenGApps warning.',
+        installed: true,
+        state: 'installed',
+        detail: 'Google Play services or the Play Store is present.',
+        creationOnly: true,
+        installSteps: ['Choose GApps when you create an Android.'],
+        removeSteps: ['Delete the Android.'],
+      ),
+      AddonInfo(
+        id: 'magisk',
+        name: 'Magisk',
+        summary: 'Root access with Magisk.',
+        warning: 'Root warning.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'Magisk is not installed on this Android.',
+        creationOnly: false,
+        supported: false,
+        supportNote: 'Magisk needs Android 7.0 or newer. This Android runs Android 4.4.',
+        installSteps: ['Patch the boot image with Magisk.'],
+        removeSteps: ['Use Complete Uninstall in the Magisk app.'],
+      ),
+      AddonInfo(
+        id: 'supersu',
+        name: 'SuperSU',
+        summary: 'Root access with SuperSU.',
+        warning: 'SuperSU warning.',
+        installed: false,
+        state: 'not_installed',
+        detail: 'SuperSU is not installed on this Android.',
+        creationOnly: false,
+        supported: true,
+        installSteps: ['Sideload SuperSU in recovery.'],
+        removeSteps: ['Use Full unroot in the SuperSU app.'],
+      ),
+    ];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Add-ons').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Unsupported on this Android Version'), findsOneWidget);
+    expect(
+      find.text('Magisk needs Android 7.0 or newer. This Android runs Android 4.4.'),
+      findsOneWidget,
+    );
+    final install = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('addon-install-magisk')),
+    );
+    expect(install.onPressed, isNull);
+    final remove = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('addon-remove-magisk')),
+    );
+    expect(remove.onPressed, isNull);
+    await tester.tap(
+      find.byKey(const ValueKey('addon-install-magisk')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Install Magisk on "Old"?'), findsNothing);
+
+    final ssInstall = find.byKey(const ValueKey('addon-install-supersu'));
+    await tester.ensureVisible(ssInstall);
+    await tester.pumpAndSettle();
+    await tester.tap(ssInstall);
+    await tester.pumpAndSettle();
+    expect(find.text('Install SuperSU on "Old"?'), findsOneWidget);
+  });
+
+  testWidgets('add-ons page asks to start a stopped Android', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Work')];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Add-ons').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Start "Work" first.'), findsOneWidget);
   });
 
   testWidgets('settings toggle simple mode and large text; help is shown', (

@@ -39,6 +39,7 @@ abstract class PocketdroidService {
   Future<void> launchApp(String name, String package);
   Future<void> uninstallApp(String name, String package);
   Future<void> installApk(String name, String path);
+  Future<List<AddonInfo>> addons(String name);
 }
 
 class PocketdroidCli implements PocketdroidService {
@@ -276,5 +277,13 @@ class PocketdroidCli implements PocketdroidService {
   @override
   Future<void> installApk(String name, String path) async {
     await _runJson(['install', name, path]);
+  }
+
+  @override
+  Future<List<AddonInfo>> addons(String name) async {
+    final json = await _runJson(['addons', name]);
+    return (json['addons'] as List<dynamic>? ?? const [])
+        .map((e) => AddonInfo.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
   }
 }

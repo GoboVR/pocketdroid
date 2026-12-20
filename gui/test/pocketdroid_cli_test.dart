@@ -90,6 +90,65 @@ void main() {
       ]);
     });
 
+    test('addons lists add-on state and steps', () async {
+      late List<String> command;
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          command = [exe, ...args];
+          return result(
+            jsonEncode({
+              'ok': true,
+              'addons': [
+                {
+                  'id': 'gapps',
+                  'name': 'GApps (OpenGApps)',
+                  'summary': 'Google Play services and the Play Store.',
+                  'warning': 'Community package.',
+                  'installed': false,
+                  'state': 'not_installed',
+                  'detail': 'No Google apps were found on this Android.',
+                  'creation_only': true,
+                  'supported': true,
+                  'support_note': '',
+                  'install_steps': ['Choose Google apps when you create an Android.'],
+                  'remove_steps': ['Delete the Android.'],
+                },
+                {
+                  'id': 'supersu',
+                  'name': 'SuperSU',
+                  'summary': 'Root access with SuperSU.',
+                  'warning': 'Old root option.',
+                  'installed': false,
+                  'state': 'not_installed',
+                  'detail': 'SuperSU is not installed on this Android.',
+                  'creation_only': false,
+                  'supported': false,
+                  'support_note': 'SuperSU v2.82 supports Android 2.3 to 7.1.',
+                  'install_steps': ['Sideload SuperSU in recovery.'],
+                  'remove_steps': ['Use Full unroot.'],
+                },
+              ],
+            }),
+          );
+        },
+      );
+      final list = await cli.addons('Work');
+      expect(command, ['pd', 'addons', 'Work', '--json']);
+      expect(list, hasLength(2));
+      expect(list.first.id, 'gapps');
+      expect(list.first.name, 'GApps (OpenGApps)');
+      expect(list.first.installed, isFalse);
+      expect(list.first.creationOnly, isTrue);
+      expect(list.first.supported, isTrue);
+      expect(list.first.supportNote, isEmpty);
+      expect(list.first.installSteps, ['Choose Google apps when you create an Android.']);
+      expect(list.first.removeSteps, ['Delete the Android.']);
+      expect(list.last.id, 'supersu');
+      expect(list.last.supported, isFalse);
+      expect(list.last.supportNote, 'SuperSU v2.82 supports Android 2.3 to 7.1.');
+    });
+
     test('create passes all options and skip flag', () async {
       late List<String> command;
       final cli = PocketdroidCli(
