@@ -48,6 +48,12 @@ class HelpPage extends StatelessWidget {
                     'Old images use Android-x86 or CM-x86 ISO files with legacy BIOS boot and 800x600 graphics. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the Android-x86 boot menu. Old images have no automatic welcome screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. Experimental builds may not boot.',
               ),
               _HelpCard(
+                icon: Icons.apps,
+                title: 'Apps inside Android',
+                body:
+                    'Open the Apps page to see the user apps in a running Android. You can open an app, install an .apk file from this PC (type its full path), or uninstall an app. Uninstalling removes the app and its data. A stopped Android shows no apps until you start it.',
+              ),
+              _HelpCard(
                 icon: Icons.desktop_windows_outlined,
                 title: 'Window and background',
                 body:

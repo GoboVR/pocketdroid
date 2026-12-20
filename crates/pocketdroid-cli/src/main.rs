@@ -322,6 +322,11 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Shell { instance, args } => cmd_adb_like(&backend, &instance, AdbKind::Shell(args), json),
         Cmd::Adb { instance, args } => cmd_adb_like(&backend, &instance, AdbKind::Raw(args), json),
         Cmd::Install { instance, file } => cmd_install(&backend, &instance, &file, json),
+        Cmd::Apps { instance } => cmd_apps(&backend, &instance, json),
+        Cmd::Launch { instance, package } => cmd_launch(&backend, &instance, &package, json),
+        Cmd::Uninstall { instance, package } => {
+            cmd_uninstall(&backend, &instance, &package, yes, json)
+        }
         Cmd::Push {
             instance,
             local,
@@ -1092,6 +1097,158 @@ fn adb_failure(name: &str, err: &str) -> PdError {
         .with_details(err.trim().to_string())
 }
 
+/// Connect adb to a running instance. Returns the name, the adb program and the serial.
+fn running_adb(
+    backend: &VmBackend,
+    instance: &str,
+    json: bool,
+) -> Result<(String, std::path::PathBuf, String)> {
+    let (name, serial) = running_serial(backend, instance)?;
+    let mut printer = ProgressPrinter::new(json);
+    let adb_bin = adb::ensure_adb(&backend.store, &mut printer.sink())?;
+    printer.end_line();
+    adb::adb_connect(&adb_bin, &serial);
+    Ok((name, adb_bin, serial))
+}
+
+fn validate_package(package: &str) -> Result<()> {
+    if adb::valid_package_name(package) {
+        Ok(())
+    } else {
+        Err(PdError::new(
+            "invalid_args",
+            format!("\"{package}\" is not a valid Android app package name."),
+        )
+        .with_fix("Use a package name such as org.fdroid.fdroid. See `pocketdroid apps <instance>`."))
+    }
+}
+
+fn cmd_apps(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
+    let (name, adb_bin, serial) = running_adb(backend, instance, json)?;
+    let args = vec![
+        "shell".to_string(),
+        "pm".to_string(),
+        "list".to_string(),
+        "packages".to_string(),
+        "-3".to_string(),
+    ];
+    let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
+    if !ok {
+        return Err(adb_failure(&name, &err));
+    }
+    let packages = adb::parse_pm_list_packages(&out);
+    if json {
+        let apps: Vec<Value> = packages
+            .iter()
+            .map(|p| json!({"package": p}))
+            .collect();
+        print_json(&json!({"ok": true, "instance": name, "apps": apps}));
+        return Ok(());
+    }
+    if packages.is_empty() {
+        println!("\"{name}\" has no user apps installed yet.");
+        return Ok(());
+    }
+    for p in packages {
+        println!("{p}");
+    }
+    Ok(())
+}
+
+fn cmd_launch(backend: &VmBackend, instance: &str, package: &str, json: bool) -> Result<()> {
+    validate_package(package)?;
+    let (name, adb_bin, serial) = running_adb(backend, instance, json)?;
+    let args = vec![
+        "shell".to_string(),
+        "monkey".to_string(),
+        "-p".to_string(),
+        package.to_string(),
+        "-c".to_string(),
+        "android.intent.category.LAUNCHER".to_string(),
+        "1".to_string(),
+    ];
+    let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
+    let opened = ok && out.contains("Events injected");
+    if json {
+        print_json(&json!({
+            "ok": opened,
+            "instance": name,
+            "package": package,
+            "stdout": out.trim(),
+            "stderr": err.trim()
+        }));
+        if !opened {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if opened {
+        println!("Opened {package} on \"{name}\".");
+        Ok(())
+    } else {
+        let reason = format!("{out}{err}");
+        Err(PdError::new(
+            "adb_error",
+            format!("Android could not open {package}."),
+        )
+        .with_fix("Check that the app is installed and has a screen to open. Wait until Android finished booting.")
+        .with_details(reason.trim().to_string()))
+    }
+}
+
+fn cmd_uninstall(
+    backend: &VmBackend,
+    instance: &str,
+    package: &str,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    validate_package(package)?;
+    let cfg = resolve(backend, instance)?;
+    if !yes {
+        if !confirm(&format!(
+            "Uninstall {package} from \"{}\"? Its app data is deleted. [y/N] ",
+            cfg.name
+        ))? {
+            if json {
+                print_json(&json!({"ok": true, "uninstalled": false, "cancelled": true}));
+            } else {
+                println!("Cancelled. Nothing was removed.");
+            }
+            return Ok(());
+        }
+    }
+    let (name, adb_bin, serial) = running_adb(backend, &cfg.id, json)?;
+    let args = vec!["uninstall".to_string(), package.to_string()];
+    let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
+    let done = ok && format!("{out}{err}").contains("Success");
+    if json {
+        print_json(&json!({
+            "ok": done,
+            "instance": name,
+            "package": package,
+            "stdout": out.trim(),
+            "stderr": err.trim()
+        }));
+        if !done {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if done {
+        println!("Uninstalled {package} from \"{name}\".");
+        Ok(())
+    } else {
+        let reason = format!("{out}{err}");
+        Err(PdError::new(
+            "adb_error",
+            format!("Android did not uninstall {package}."),
+        )
+        .with_fix("Some system apps cannot be removed. Check that Android finished booting and try again.")
+        .with_details(reason.trim().to_string()))
+    }
+}
+
 fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> Result<()> {
     if !file.is_file() {
         return Err(PdError::new(
@@ -1125,11 +1282,8 @@ fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> 
         file.display().to_string(),
     ];
     let (ok, out, err) = adb::adb_output(&adb_bin, &serial, &args)?;
-    if json {
-        print_json(&json!({"ok": ok, "instance": name, "stdout": out.trim(), "stderr": err.trim()}));
-        if !ok {
-            std::process::exit(1);
-        }
+    if json && ok {
+        print_json(&json!({"ok": true, "instance": name, "stdout": out.trim(), "stderr": err.trim()}));
         return Ok(());
     }
     if ok && (out.contains("Success") || err.contains("Success")) {

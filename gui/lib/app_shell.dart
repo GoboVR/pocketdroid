@@ -4,12 +4,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_controller.dart';
+import 'pages/apps_page.dart';
 import 'pages/doctor_page.dart';
 import 'pages/help_page.dart';
 import 'pages/instances_page.dart';
 import 'pages/settings_page.dart';
 
-enum AppSection { instances, doctor, settings, help }
+enum AppSection { instances, apps, doctor, settings, help }
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.controller});
@@ -36,6 +37,8 @@ class _AppShellState extends State<AppShell> {
     switch (_section) {
       case AppSection.instances:
         return InstancesPage(controller: widget.controller);
+      case AppSection.apps:
+        return AppsPage(controller: widget.controller);
       case AppSection.doctor:
         return DoctorPage(controller: widget.controller);
       case AppSection.settings:
@@ -61,6 +64,7 @@ class _AppShellState extends State<AppShell> {
               icon: Icon(Icons.phone_android),
               label: 'Androids',
             ),
+            NavigationDestination(icon: Icon(Icons.apps), label: 'Apps'),
             NavigationDestination(
               icon: Icon(Icons.health_and_safety),
               label: 'Check PC',
@@ -89,6 +93,11 @@ class _AppShellState extends State<AppShell> {
                   icon: Icon(Icons.phone_android_outlined),
                   selectedIcon: Icon(Icons.phone_android),
                   label: Text('Androids'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.apps_outlined),
+                  selectedIcon: Icon(Icons.apps),
+                  label: Text('Apps'),
                 ),
                 NavigationRailDestination(
                   icon: Icon(Icons.health_and_safety_outlined),

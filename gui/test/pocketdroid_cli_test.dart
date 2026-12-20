@@ -58,6 +58,38 @@ void main() {
       expect(list.first.accel, 'whpx');
     });
 
+    test('apps, launch, uninstall and install call the right commands', () async {
+      final commands = <List<String>>[];
+      final cli = PocketdroidCli(
+        executable: 'pd',
+        runner: (exe, args) async {
+          commands.add([exe, ...args]);
+          if (args.first == 'apps') {
+            return result(
+              jsonEncode({
+                'ok': true,
+                'apps': [
+                  {'package': 'org.fdroid.fdroid'},
+                ],
+              }),
+            );
+          }
+          return result(jsonEncode({'ok': true}));
+        },
+      );
+      final apps = await cli.apps('Work');
+      await cli.launchApp('Work', 'org.fdroid.fdroid');
+      await cli.uninstallApp('Work', 'org.fdroid.fdroid');
+      await cli.installApk('Work', '/home/me/app.apk');
+      expect(apps.single.package, 'org.fdroid.fdroid');
+      expect(commands, [
+        ['pd', 'apps', 'Work', '--json'],
+        ['pd', 'launch', 'Work', 'org.fdroid.fdroid', '--json'],
+        ['pd', 'uninstall', 'Work', 'org.fdroid.fdroid', '--yes', '--json'],
+        ['pd', 'install', 'Work', '/home/me/app.apk', '--json'],
+      ]);
+    });
+
     test('create passes all options and skip flag', () async {
       late List<String> command;
       final cli = PocketdroidCli(

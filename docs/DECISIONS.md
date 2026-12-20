@@ -505,3 +505,32 @@ and CPU-model workarounds.
   tests pass with it).
 - **Consequences:** old BIOS images work on Windows WHPX. Westmere lacks only very new CPU features these
   images do not use, and QEMU may print a harmless `arat` feature warning. macOS legacy timing is untested.
+
+## D-037 — Keep the repository private; first public release is 1.0 (2026-12-19)
+**User instruction.** Do not make Pocketdroid public yet. When the project is finished, publish the first
+release as **1.0**.
+- **Decision:** `GoboVR/pocketdroid` was changed from public to private on 2026-12-19. Development continues
+  locally; commits are not pushed for now. The release version is set to 1.0.0 (CLI, GUI package version and
+  installer defaults) at release time, and the GitHub release is named 1.0. The earlier `v0.1.0` release is
+  hidden by the private repository and must be removed or replaced before 1.0 is published.
+- **Consequences:** existing public links and release asset URLs stop working while the repo is private.
+  The user decides when the repo becomes public again.
+
+## D-038 — Apps page uses adb and lists user apps by package name (2026-12-19, Phase 6 start)
+**Start of the next GUI features.** The GUI gets an Apps page and the CLI gets matching commands.
+- **CLI:** `pocketdroid apps <instance>` runs `adb shell pm list packages -3` and lists user apps as package
+  names (sorted, validated). `pocketdroid launch <instance> <package>` opens the app with
+  `adb shell monkey -p <package> -c android.intent.category.LAUNCHER 1` and checks `Events injected`.
+  `pocketdroid uninstall <instance> <package>` asks first (or needs `--yes`/`--json --yes`) and runs
+  `adb uninstall`. Package names must be valid Android package names, so no shell text reaches adb.
+- **GUI:** new **Apps** section in the navigation rail/bar. Choose an Android from a dropdown (default: first
+  running instance), see its user apps, **Open** an app, **Install APK** by typing the full path to an `.apk`
+  on this PC, or **Uninstall** an app after a confirm dialog (removes app data). Stopped or paused instances
+  show a plain message instead of the list. No app labels or icons yet: Android stores those in each app and
+  reading them needs extra adb calls; package names are shown first so nothing is guessed.
+- **Tests:** core unit test for package-list parsing and package-name validation; GUI service and widget tests
+  for the Apps page added. `cargo test --workspace` passed on jarvis (27 backend + 18 core). Flutter
+  `analyze --no-pub` was clean and `test --no-pub` passed 24 tests (3 skipped) on the laptop. The Apps page
+  was not clicked through in a real desktop window yet.
+- **Consequences:** the Apps page needs a running instance with adb working; old images without USB debugging
+  show the adb setup hint. Installing an APK still uses a typed path until a file picker is added.

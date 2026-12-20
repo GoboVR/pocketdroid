@@ -652,6 +652,31 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   cleanup: removed dead `LEGACY_META_FILE`, added `#[cfg(unix)]` to `wait_for_pidfile` (removes a Windows
   warning), and added a WHPX CPU-model unit test.
 
+#### Apps page and repository status (2026-12-19, later)
+- **Repository:** `GoboVR/pocketdroid` is now private (D-037). The first public release will be 1.0 when the
+  project is finished. The hidden `v0.1.0` release is still attached to the repo.
+- **Apps page:** added an Apps section to the GUI with an instance dropdown, app list, Open, Install APK
+  (typed full path) and Uninstall with a confirm dialog; stopped or paused instances show a plain message.
+  New CLI commands: `apps <instance>`, `launch <instance> <package>`, `uninstall <instance> <package>`
+  (`--yes` for scripts). The Installed app list comes from `adb shell pm list packages -3` and shows package
+  names only (no labels or icons yet). Added core package parsing/validation test, GUI adapter test and
+  widget tests for the Apps page. `cargo test --workspace` passed on jarvis (27 backend + 18 core).
+  On the laptop `flutter analyze --no-pub` was clean and `flutter test --no-pub` passed 24 tests (3 skipped).
+- **Build-state fix:** the list loading moved out of `build` into a child panel (`_AppsPanel`) that loads in
+  `initState` and `didUpdateWidget`. The page now changes state only in user actions and async results.
+- **Install error fix:** a failed `install --json` now returns the standard `{"ok":false,"error":{...}}`
+  object. The GUI shows a plain error message with the fix step instead of the raw JSON output.
+- **Real GUI test (2026-12-20, DELL, Linux release GUI, LineageOS 24.0 KVM):** the Apps page showed the
+  running `GuiApps` instance and the empty state. **Install APK** with the typed path installed F-Droid;
+  the list then showed `org.fdroid.fdroid`. **Open** showed `Asked Android to open org.fdroid.fdroid.`.
+  **Uninstall** asked first, removed the app, and the list returned to the empty state. After **Stop** and
+  the top-bar refresh, the page showed `GuiApps (stopped)` with `Start "GuiApps" first...` and disabled
+  action buttons. The old Android-x86 4.4 test image hung in its package manager during install, so the
+  final GUI test used LineageOS 24.0. All test instances, homes, screenshots and temp files were removed.
+- **Remaining for Phase 6:** Add-ons page (GApps/microG/Magisk state and manual, confirmed install steps),
+  tray and notifications, per-app windows, flutter_rust_bridge (D-029), macOS build/test, GPU acceleration,
+  and the 1.0 release (version bump, remove or replace `v0.1.0`).
+
 ### Known limits
 - Every catalog old version installs automatically on DELL KVM (all 12 entries). Zorin OS KVM and ROG WHPX
   (Windows) were tested with Android-x86 4.4 and 1.6 only; prebuilt reuse was tested on 4.4 on both. The
@@ -663,12 +688,16 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
 - Old images have no automatic welcome-screen setup, no Google apps, 800×600 graphics and a ~15 s stop when
   Android does not answer ACPI powerdown (Pocketdroid falls back to QMP quit). Prebuilt old images live in
   each user's local cache only; they are not uploaded with releases yet.
-- `v0.1.0` does not contain Phase 5 or this old-image work; nothing is pushed for it yet. The old-image
-  commit, review fixes, all-version test/prebuilt changes and docs are committed locally.
+- The repository is private until the 1.0 release (D-037). `v0.1.0` does not contain Phase 5 or the
+  old-image work; nothing new is pushed yet.
+- The Apps page shows package names only and needs a running instance with adb; Install APK uses a typed
+  path, not a file picker. Install APK was not tested in the real GUI on an old Android-x86 image (the 4.4
+  test image package manager hung); the Apps real GUI test used LineageOS 24.0.
 
 ## Next
-- Push and build new release assets (including prebuilt old images if the user wants them hosted) when the
-  user asks.
+- Build the Add-ons page: show GApps/microG/Magisk options for an instance and install/remove steps with
+  plain preview and confirm; then tray and notifications, per-app windows and flutter_rust_bridge (D-029).
 - Add prebuilt image sources for Android 10–15 when available; CM-x86 13.0 needs a published SHA-256.
-- Continue Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge (D-029), macOS
-  build/test and GPU acceleration (D-028).
+- Finish with the 1.0 release: bump versions, remove or replace the hidden `v0.1.0` release, make the repo
+  public and build release assets (including hosted prebuilt old images if the user wants them).
+- macOS build/test and GPU acceleration (D-028).

@@ -327,6 +327,16 @@ class CreateResult {
   }
 }
 
+class InstalledApp {
+  const InstalledApp({required this.package});
+
+  final String package;
+
+  factory InstalledApp.fromJson(Map<String, dynamic> json) {
+    return InstalledApp(package: json['package'] as String? ?? '');
+  }
+}
+
 class PocketdroidInfo {
   const PocketdroidInfo({
     required this.version,

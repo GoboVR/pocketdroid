@@ -147,6 +147,23 @@ pub enum Cmd {
         file: PathBuf,
     },
 
+    /// List the user apps installed on a running Android instance
+    Apps { instance: String },
+
+    /// Open an installed app on a running Android instance
+    Launch {
+        instance: String,
+        /// App package name, for example org.fdroid.fdroid
+        package: String,
+    },
+
+    /// Uninstall an app from a running Android instance
+    Uninstall {
+        instance: String,
+        /// App package name, for example org.fdroid.fdroid
+        package: String,
+    },
+
     /// Copy a file or folder into Android
     Push {
         instance: String,

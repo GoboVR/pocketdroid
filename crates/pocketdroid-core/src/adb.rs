@@ -271,6 +271,31 @@ fn download_unverified(spec: &DownloadSpec, dest: &Path, progress: ProgressSink)
     Ok(())
 }
 
+/// Parse `pm list packages` output (one `package:<name>` per line) into sorted, safe package names.
+pub fn parse_pm_list_packages(output: &str) -> Vec<String> {
+    let mut names: Vec<String> = output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("package:"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| valid_package_name(s))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// True for a normal Android package name (letters, digits, `_` and `.`), with no shell characters.
+pub fn valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+}
+
 /// Run an adb command for a device serial, inheriting the terminal.
 pub fn adb_run(adb: &Path, serial: &str, args: &[String]) -> Result<i32> {
     let mut cmd = adb_command(adb, serial, args);
@@ -392,6 +417,21 @@ mod tests {
     <archive><complete><size>8186951</size><checksum type="sha1">1f41bf0a29e264e62226a9800c7e5b7c0f2b39e8</checksum><url>platform-tools_r37.0.4-win.zip</url></complete><host-os>windows</host-os></archive>
   </archives>
 </remotePackage></channel></rss>"#;
+
+    #[test]
+    fn parses_package_list_and_checks_package_names() {
+        let out = "package:org.example.zeta\r\npackage:com.android.chrome\npackage:bad;rm -rf /\nrandom line\npackage:com.android.chrome\n";
+        assert_eq!(
+            parse_pm_list_packages(out),
+            vec!["com.android.chrome".to_string(), "org.example.zeta".to_string()]
+        );
+        assert!(valid_package_name("org.fdroid.fdroid"));
+        assert!(valid_package_name("com.example.my_app2"));
+        assert!(!valid_package_name(""));
+        assert!(!valid_package_name(".hidden"));
+        assert!(!valid_package_name("bad;rm"));
+        assert!(!valid_package_name("com..example"));
+    }
 
     #[test]
     fn parses_google_repository_xml() {

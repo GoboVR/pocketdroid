@@ -203,6 +203,37 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<List<InstalledApp>> listApps(String name) async {
+    return service.apps(name);
+  }
+
+  Future<void> launchApp(String name, String package) async {
+    _setBusy(true);
+    try {
+      await service.launchApp(name, package);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  Future<void> uninstallApp(String name, String package) async {
+    _setBusy(true);
+    try {
+      await service.uninstallApp(name, package);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  Future<void> installApk(String name, String path) async {
+    _setBusy(true);
+    try {
+      await service.installApk(name, path);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
   Future<void> updatePrefs(AppPrefs newPrefs) async {
     _prefs = newPrefs;
     notifyListeners();

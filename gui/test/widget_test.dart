@@ -66,6 +66,10 @@ class FakeService implements PocketdroidService {
   late List<LineageVersion> versionsValue;
   late DoctorReport doctorValue;
   List<InstanceInfo> instancesValue = [];
+  List<InstalledApp> appsValue = [];
+  String? lastLaunched;
+  String? lastUninstalled;
+  String? lastApkPath;
   CreateOptions? lastCreate;
   String? lastSetup;
   String? lastDeleted;
@@ -186,6 +190,25 @@ class FakeService implements PocketdroidService {
   @override
   Future<InstanceInfo> rename(String name, String newName) async {
     return _update(name, (i) => _copy(i, name: newName));
+  }
+
+  @override
+  Future<List<InstalledApp>> apps(String name) async => List.of(appsValue);
+
+  @override
+  Future<void> launchApp(String name, String package) async {
+    lastLaunched = package;
+  }
+
+  @override
+  Future<void> uninstallApp(String name, String package) async {
+    lastUninstalled = package;
+    appsValue = appsValue.where((a) => a.package != package).toList();
+  }
+
+  @override
+  Future<void> installApk(String name, String path) async {
+    lastApkPath = path;
   }
 
   InstanceInfo _update(
@@ -512,6 +535,54 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('WARN'), findsOneWidget);
+  });
+
+  testWidgets('apps page lists apps, opens and uninstalls one', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Work', running: true)];
+    service.appsValue = const [
+      InstalledApp(package: 'org.fdroid.fdroid'),
+      InstalledApp(package: 'com.example.notes'),
+    ];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Apps').first);
+    await tester.pumpAndSettle();
+    expect(find.text('org.fdroid.fdroid'), findsOneWidget);
+    expect(find.text('com.example.notes'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('app-open-org.fdroid.fdroid')));
+    await tester.pumpAndSettle();
+    expect(service.lastLaunched, 'org.fdroid.fdroid');
+
+    await tester.tap(
+      find.byKey(const ValueKey('app-uninstall-com.example.notes')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Uninstall com.example.notes?'), findsOneWidget);
+    await tester.tap(find.text('Uninstall').last);
+    await tester.pumpAndSettle();
+    expect(service.lastUninstalled, 'com.example.notes');
+    expect(find.text('com.example.notes'), findsNothing);
+  });
+
+  testWidgets('apps page asks to start a stopped Android', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Work')];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Apps').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Start "Work" first.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('settings toggle simple mode and large text; help is shown', (

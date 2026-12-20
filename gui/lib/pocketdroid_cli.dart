@@ -35,6 +35,10 @@ abstract class PocketdroidService {
   Future<void> delete(String name);
   Future<InstanceInfo> clone(String name, String newName);
   Future<InstanceInfo> rename(String name, String newName);
+  Future<List<InstalledApp>> apps(String name);
+  Future<void> launchApp(String name, String package);
+  Future<void> uninstallApp(String name, String package);
+  Future<void> installApk(String name, String path);
 }
 
 class PocketdroidCli implements PocketdroidService {
@@ -249,5 +253,28 @@ class PocketdroidCli implements PocketdroidService {
   Future<InstanceInfo> rename(String name, String newName) async {
     final json = await _runJson(['rename', name, newName]);
     return InstanceInfo.fromJson(json['instance'] as Map<String, dynamic>);
+  }
+
+  @override
+  Future<List<InstalledApp>> apps(String name) async {
+    final json = await _runJson(['apps', name]);
+    return (json['apps'] as List<dynamic>? ?? const [])
+        .map((e) => InstalledApp.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> launchApp(String name, String package) async {
+    await _runJson(['launch', name, package]);
+  }
+
+  @override
+  Future<void> uninstallApp(String name, String package) async {
+    await _runJson(['uninstall', name, package, '--yes']);
+  }
+
+  @override
+  Future<void> installApk(String name, String path) async {
+    await _runJson(['install', name, path]);
   }
 }
