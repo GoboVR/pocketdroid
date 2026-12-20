@@ -183,18 +183,18 @@ pub fn warning_for(def: &AddonDef, sdk: Option<u32>) -> String {
 }
 
 fn support_note_for(def: &AddonDef, sdk: Option<u32>, release: &str) -> String {
-    let runs = runs_android(sdk, release);
+    let Some(sdk) = sdk else {
+        return "Pocketdroid could not read the Android version, so it cannot check this add-on."
+            .to_string();
+    };
+    let runs = runs_android(Some(sdk), release);
     match def.id {
-        "gapps" => match sdk {
-            Some(s) if s < 19 => format!(
-                "No GApps build is available for this Android version. OpenGApps starts at Android 4.4. This Android runs {runs}."
-            ),
-            Some(_) => format!(
-                "No GApps build is verified for this Android version. This Android runs {runs}."
-            ),
-            None => "Pocketdroid could not read the Android version, so it cannot check this add-on."
-                .to_string(),
-        },
+        "gapps" if sdk < 19 => format!(
+            "No GApps build is available for this Android version. OpenGApps starts at Android 4.4. This Android runs {runs}."
+        ),
+        "gapps" => format!(
+            "No GApps build is verified for this Android version. This Android runs {runs}."
+        ),
         "microg" => format!("microG needs Android 4.4 or newer. This Android runs {runs}."),
         "magisk" => format!("Magisk needs Android 7.0 or newer. This Android runs {runs}."),
         "supersu" => format!(
@@ -436,6 +436,15 @@ mod tests {
         // Android 1.6: all add-ons are unsupported.
         let ancient = statuses(&set(&[]), &set(&[]), None, Some(4), "1.6");
         assert!(ancient.iter().all(|a| !a.supported));
+
+        // Unknown Android version: nothing can be checked, so all add-ons are unsupported.
+        let unknown = statuses(&set(&[]), &set(&[]), None, None, "");
+        assert!(unknown.iter().all(|a| !a.supported));
+        assert!(
+            unknown
+                .iter()
+                .all(|a| a.support_note.contains("could not read the Android version"))
+        );
     }
 
     #[test]

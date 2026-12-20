@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Add-ons page: show Google apps, microG and Magisk state and confirmed steps.
+//! Add-ons page: show GApps, microG, Magisk and SuperSU state and confirmed steps.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -290,7 +290,6 @@ class _AddonsPanelState extends State<_AddonsPanel> {
     for (var i = 0; i < steps.length; i++) {
       buffer.writeln('${i + 1}. ${steps[i]}');
     }
-    if (!mounted) return;
     showSnack(context, 'Copied the $action steps for ${addon.name}.');
     try {
       Clipboard.setData(
@@ -346,7 +345,7 @@ class _AddonsPanelState extends State<_AddonsPanel> {
           ),
           const SizedBox(height: 4),
           Text(
-            'These add-ons do not work on this Android version. They are grayed out and cannot be selected.',
+            'These add-ons do not work on this Android version, so their steps are disabled.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),

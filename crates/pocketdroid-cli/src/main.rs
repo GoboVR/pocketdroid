@@ -1163,30 +1163,28 @@ fn cmd_apps(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn adb_shell_args(args: &[&str]) -> Vec<String> {
+    let mut full = vec!["shell".to_string()];
+    full.extend(args.iter().map(|s| s.to_string()));
+    full
+}
+
 fn cmd_addons(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
     let (name, adb_bin, serial) = running_adb(backend, instance, json)?;
-    let all_args = ["shell", "pm", "list", "packages"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
     let (ok, out, err) = adb::adb_output_timeout(
         &adb_bin,
         &serial,
-        &all_args,
+        &adb_shell_args(&["pm", "list", "packages"]),
         Duration::from_secs(20),
     )?;
     if !ok {
         return Err(adb_failure(&name, &err));
     }
     let all: BTreeSet<String> = adb::parse_pm_list_packages(&out).into_iter().collect();
-    let system_args = ["shell", "pm", "list", "packages", "-s"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
     let (ok_s, out_s, err_s) = adb::adb_output_timeout(
         &adb_bin,
         &serial,
-        &system_args,
+        &adb_shell_args(&["pm", "list", "packages", "-s"]),
         Duration::from_secs(20),
     )?;
     if !ok_s {
@@ -1198,14 +1196,10 @@ fn cmd_addons(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
     let magisk_probe = if all.contains("com.topjohnwu.magisk") {
         None
     } else {
-        let mag_args = ["shell", "magisk", "-v"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
         let (ok_m, out_m, _) = adb::adb_output_timeout(
             &adb_bin,
             &serial,
-            &mag_args,
+            &adb_shell_args(&["magisk", "-v"]),
             Duration::from_secs(5),
         )?;
         if ok_m {
@@ -1214,27 +1208,19 @@ fn cmd_addons(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
             None
         }
     };
-    let sdk_args = ["shell", "getprop", "ro.build.version.sdk"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
     let sdk_from_adb = adb::adb_output_timeout(
         &adb_bin,
         &serial,
-        &sdk_args,
+        &adb_shell_args(&["getprop", "ro.build.version.sdk"]),
         Duration::from_secs(5),
     )
     .ok()
     .filter(|(ok, _, _)| *ok)
     .and_then(|(_, out, _)| out.trim().parse::<u32>().ok());
-    let release_args = ["shell", "getprop", "ro.build.version.release"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
     let release_from_adb = adb::adb_output_timeout(
         &adb_bin,
         &serial,
-        &release_args,
+        &adb_shell_args(&["getprop", "ro.build.version.release"]),
         Duration::from_secs(5),
     )
     .ok()
