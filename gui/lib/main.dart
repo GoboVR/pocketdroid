@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pocketdroid desktop app entry point.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_controller.dart';
 import 'app_shell.dart';
+import 'desktop.dart';
 import 'pocketdroid_cli.dart';
 import 'prefs.dart';
 
@@ -12,7 +15,13 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final service = PocketdroidCli();
   final prefsStore = AppPrefsStore.defaultStore();
-  runApp(PocketdroidApp(service: service, prefsStore: prefsStore));
+  runApp(
+    PocketdroidApp(
+      service: service,
+      prefsStore: prefsStore,
+      desktop: DesktopIntegration(),
+    ),
+  );
 }
 
 class PocketdroidApp extends StatefulWidget {
@@ -21,11 +30,13 @@ class PocketdroidApp extends StatefulWidget {
     required this.service,
     required this.prefsStore,
     this.initialPrefs,
+    this.desktop,
   });
 
   final PocketdroidService service;
   final AppPrefsStore prefsStore;
   final AppPrefs? initialPrefs;
+  final DesktopIntegration? desktop;
 
   @override
   State<PocketdroidApp> createState() => _PocketdroidAppState();
@@ -41,12 +52,17 @@ class _PocketdroidAppState extends State<PocketdroidApp> {
       service: widget.service,
       prefsStore: widget.prefsStore,
       initialPrefs: widget.initialPrefs ?? const AppPrefs(),
+      onNotify: widget.desktop?.notify,
     );
     _controller.initialize();
+    final desktop = widget.desktop;
+    if (desktop != null) unawaited(desktop.start());
   }
 
   @override
   void dispose() {
+    final desktop = widget.desktop;
+    if (desktop != null) unawaited(desktop.dispose());
     _controller.dispose();
     super.dispose();
   }

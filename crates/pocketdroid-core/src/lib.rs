@@ -12,5 +12,6 @@ pub mod error;
 pub mod instance;
 pub mod process;
 pub mod qemu_setup;
+pub mod scrcpy;
 
 pub use error::{PdError, Result};

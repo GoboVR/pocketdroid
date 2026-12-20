@@ -13,14 +13,19 @@ use pocketdroid_core::backend::{Backend, CreateRequest, HostCheck, ProgressEvent
 use pocketdroid_core::config::Store;
 use pocketdroid_core::error::{PdError, Result};
 use pocketdroid_core::instance::{
-    normalize_language, normalize_theme, validate_language, validate_theme, validate_timezone,
+    normalize_language, normalize_theme, save_instance, validate_language, validate_theme,
+    validate_timezone,
 };
 use pocketdroid_core::qemu_setup;
+use pocketdroid_core::scrcpy;
+use pocketdroid_link_protocol::{
+    generate_secret_hex, LinkClient, LinkError, LINK_PACKAGE, LINK_SOCKET,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -332,6 +337,9 @@ fn run(cli: Cli) -> Result<()> {
             action,
         } => cmd_addon(&backend, &instance, &addon, &action, yes, json),
         Cmd::Launch { instance, package } => cmd_launch(&backend, &instance, &package, json),
+        Cmd::AppWindow { instance, package } => {
+            cmd_app_window(&backend, &instance, &package, json)
+        }
         Cmd::Uninstall { instance, package } => {
             cmd_uninstall(&backend, &instance, &package, yes, json)
         }
@@ -365,6 +373,12 @@ fn run(cli: Cli) -> Result<()> {
             v.extend(args);
             cmd_adb_like(&backend, &instance, AdbKind::Args(v), json)
         }
+        Cmd::Link {
+            instance,
+            action,
+            limit,
+            apk,
+        } => cmd_link(&backend, &instance, &action, limit, apk.as_deref(), json),
         Cmd::Doctor => cmd_doctor(&backend, json),
         Cmd::InstallQemu { dry_run } => cmd_install_qemu(&backend, dry_run, json),
         Cmd::Info => cmd_info(&backend, json),
@@ -1380,6 +1394,111 @@ fn cmd_launch(backend: &VmBackend, instance: &str, package: &str, json: bool) ->
     }
 }
 
+fn cmd_app_window(
+    backend: &VmBackend,
+    instance: &str,
+    package: &str,
+    json: bool,
+) -> Result<()> {
+    validate_package(package)?;
+    let cfg = resolve(backend, instance)?;
+    let (name, adb_bin, serial) = running_adb(backend, &cfg.id, json)?;
+
+    let sdk_args = vec![
+        "shell".to_string(),
+        "getprop".to_string(),
+        "ro.build.version.sdk".to_string(),
+    ];
+    let (ok, out, err) =
+        adb::adb_output_timeout(&adb_bin, &serial, &sdk_args, Duration::from_secs(15))?;
+    if !ok {
+        return Err(adb_failure(&name, &err));
+    }
+    let sdk_text = out.trim();
+    let sdk: u32 = sdk_text.parse().map_err(|_| {
+        PdError::new(
+            "adb_error",
+            format!("Pocketdroid could not read the Android version on \"{name}\"."),
+        )
+        .with_fix("Wait until Android finished booting, then try again.")
+        .with_details(format!("{out}{err}").trim().to_string())
+    })?;
+    let virtual_display = sdk >= 33;
+
+    if !virtual_display {
+        let launch_args = vec![
+            "shell".to_string(),
+            "monkey".to_string(),
+            "-p".to_string(),
+            package.to_string(),
+            "-c".to_string(),
+            "android.intent.category.LAUNCHER".to_string(),
+            "1".to_string(),
+        ];
+        let (ok, out, err) = adb::adb_output_timeout(
+            &adb_bin,
+            &serial,
+            &launch_args,
+            Duration::from_secs(20),
+        )?;
+        if !(ok && out.contains("Events injected")) {
+            let reason = format!("{out}{err}");
+            if is_android_setup_block(&reason) || is_adb_unauthorized(&reason) {
+                return Err(adb_failure(&name, &reason));
+            }
+            return Err(PdError::new(
+                "adb_error",
+                format!("Android could not open {package} on \"{name}\"."),
+            )
+            .with_fix("Check that the app is installed and has a screen to open. Wait until Android finished booting.")
+            .with_details(reason.trim().to_string()));
+        }
+    }
+
+    let scrcpy_bin = scrcpy::find_scrcpy_or_error()?;
+    let raw_title = format!("{package} on {name}");
+    let title = if raw_title.chars().count() <= 120 {
+        raw_title
+    } else {
+        let mut short: String = raw_title.chars().take(117).collect();
+        short.push_str("...");
+        short
+    };
+    let pid = scrcpy::spawn_app_window(
+        &scrcpy_bin,
+        &adb_bin,
+        &serial,
+        package,
+        &title,
+        cfg.width,
+        cfg.height,
+        cfg.dpi,
+        virtual_display,
+    )?;
+    let mode = if virtual_display {
+        "virtual_display"
+    } else {
+        "mirror"
+    };
+    if json {
+        print_json(&json!({
+            "ok": true,
+            "instance": name,
+            "package": package,
+            "pid": pid,
+            "sdk": sdk,
+            "mode": mode,
+            "scrcpy": scrcpy_bin.display().to_string()
+        }));
+        return Ok(());
+    }
+    println!("Opened {package} in its own window on \"{name}\".");
+    if !virtual_display {
+        println!("Android 12 or older has no virtual displays; the window mirrors the Android screen.");
+    }
+    Ok(())
+}
+
 fn cmd_uninstall(
     backend: &VmBackend,
     instance: &str,
@@ -1431,6 +1550,519 @@ fn cmd_uninstall(
         .with_fix("Some system apps cannot be removed. Check that Android finished booting and try again.")
         .with_details(reason.trim().to_string()))
     }
+}
+
+fn find_link_apk(explicit: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = explicit {
+        if path.is_file() {
+            return Ok(path.to_path_buf());
+        }
+        return Err(PdError::new(
+            "not_found",
+            format!("The Pocketdroid Link app file was not found: {}", path.display()),
+        )
+        .with_fix("Pass the full path with --apk /path/to/pocketdroid-link.apk."));
+    }
+    if let Some(from_env) = std::env::var_os("POCKETDROID_LINK_APK") {
+        let path = PathBuf::from(from_env);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(PdError::new(
+            "not_found",
+            "The Pocketdroid Link app file in POCKETDROID_LINK_APK was not found.",
+        )
+        .with_fix("Set POCKETDROID_LINK_APK to the full path of pocketdroid-link.apk, or pass --apk.")
+        .with_details(path.display().to_string()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in ["pocketdroid-link.apk", "PocketdroidLink.apk"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    Err(PdError::new(
+        "not_found",
+        "The Pocketdroid Link app file was not found.",
+    )
+    .with_fix("Pass --apk /path/to/pocketdroid-link.apk, set POCKETDROID_LINK_APK to its path, or put pocketdroid-link.apk beside the pocketdroid program."))
+}
+
+fn start_link_app(name: &str, adb_bin: &Path, serial: &str) -> Result<String> {
+    let args = vec![
+        "shell".to_string(),
+        "am".to_string(),
+        "start".to_string(),
+        "-n".to_string(),
+        format!("{LINK_PACKAGE}/.MainActivity"),
+    ];
+    let (ok, out, err) = adb::adb_output_timeout(adb_bin, serial, &args, Duration::from_secs(15))?;
+    let combined = format!("{out}{err}");
+    if !ok || combined.contains("Error:") || combined.contains("Exception") {
+        return Err(PdError::new(
+            "link_unavailable",
+            format!("Pocketdroid Link could not start on \"{name}\"."),
+        )
+        .with_fix(format!(
+            "Install it first with `pocketdroid link \"{name}\" install`."
+        ))
+        .with_details(combined.trim().to_string()));
+    }
+    Ok(combined)
+}
+
+fn cmd_link(
+    backend: &VmBackend,
+    instance: &str,
+    action: &str,
+    limit: Option<u32>,
+    apk: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    let action = action.trim().to_ascii_lowercase();
+    match action.as_str() {
+        "install" => cmd_link_install(backend, instance, apk, json),
+        "start" => cmd_link_start(backend, instance, json),
+        "status" | "notifications" | "foreground" => {
+            cmd_link_query(backend, instance, &action, limit, json)
+        }
+        other => Err(PdError::new(
+            "invalid_args",
+            format!("\"{other}\" is not a Pocketdroid Link action."),
+        )
+        .with_fix("Use install, start, status, notifications or foreground.")),
+    }
+}
+
+fn cmd_link_install(
+    backend: &VmBackend,
+    instance: &str,
+    apk: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    let apk_path = find_link_apk(apk)?;
+    let ext = apk_path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "apk" {
+        return Err(PdError::new(
+            "unsupported",
+            "Pocketdroid Link must be installed from an .apk file.",
+        )
+        .with_fix("Use pocketdroid-link.apk and try again."));
+    }
+    let mut cfg = resolve(backend, instance)?;
+    let (name, adb_bin, serial) = running_adb(backend, &cfg.id, json)?;
+    if !json {
+        println!("Installing {} on \"{}\"…", apk_path.display(), name);
+    }
+    let install_args = vec![
+        "install".to_string(),
+        "-r".to_string(),
+        "-g".to_string(),
+        apk_path.display().to_string(),
+    ];
+    let (ok, out, err) = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &install_args,
+        Duration::from_secs(120),
+    )?;
+    let combined = format!("{out}{err}");
+    if !(ok && combined.contains("Success")) {
+        if is_android_setup_block(&combined) || is_adb_unauthorized(&combined) {
+            return Err(adb_failure(&name, &combined));
+        }
+        return Err(PdError::new(
+            "install_failed",
+            format!("Android did not install Pocketdroid Link on \"{name}\"."),
+        )
+        .with_fix("Check that Android finished booting and that the APK is valid, then try again.")
+        .with_details(combined.trim().to_string()));
+    }
+
+    // Every install rotates the secret; a failed authentication is fixed by running install again.
+    let secret = generate_secret_hex();
+    push_link_secret(&name, &adb_bin, &serial, &secret)?;
+    cfg.link_secret = secret;
+    save_instance(&backend.store, &cfg)?;
+    start_link_app(&name, &adb_bin, &serial)?;
+
+    let next_steps = json!([
+        "Open Pocketdroid Link on the Android.",
+        "Allow Notification access.",
+        "Allow Usage access.",
+        format!("Run: pocketdroid link \"{name}\" status")
+    ]);
+    if json {
+        print_json(&json!({
+            "ok": true,
+            "instance": name,
+            "action": "install",
+            "apk": apk_path.display().to_string(),
+            "started": true,
+            "next_steps": next_steps
+        }));
+    } else {
+        println!("Installed and started Pocketdroid Link on \"{name}\".");
+        println!("On the Android, open Pocketdroid Link and allow:");
+        println!("  1. Notification access");
+        println!("  2. Usage access");
+        println!("Then check it with: pocketdroid link \"{name}\" status");
+    }
+    Ok(())
+}
+
+/// Write the Link secret to the app's external files folder.
+///
+/// The secret goes through a temporary 0600 file and `adb push` to `link_secret.new`,
+/// then a checked chmod 0644 and rename to `link_secret`, so it never appears in
+/// an Android shell command line or in logs. The host temporary file is removed after
+/// the push.
+fn push_link_secret(name: &str, adb_bin: &Path, serial: &str, secret: &str) -> Result<()> {
+    let files_dir = format!("/sdcard/Android/data/{LINK_PACKAGE}/files");
+    let secret_path = format!("{files_dir}/link_secret");
+    let staged_path = format!("{files_dir}/link_secret.new");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_path = std::env::temp_dir().join(format!(
+        "pocketdroid-link-secret-{}-{stamp}",
+        std::process::id()
+    ));
+    let write_temp = || -> std::io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp_path)?;
+        file.write_all(secret.as_bytes())?;
+        file.sync_all()
+    };
+    if let Err(error) = write_temp() {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(PdError::new(
+            "link_secret",
+            "Pocketdroid could not prepare the Link secret file.",
+        )
+        .with_fix("Check that the temporary folder is writable, then try again.")
+        .with_details(error.to_string()));
+    }
+
+    let result = (|| -> Result<()> {
+        let run = |args: Vec<String>| -> Result<()> {
+            let (ok, out, err) =
+                adb::adb_output_timeout(adb_bin, serial, &args, Duration::from_secs(20))?;
+            if ok {
+                return Ok(());
+            }
+            let reason = format!("{out}{err}");
+            if is_android_setup_block(&reason) || is_adb_unauthorized(&reason) {
+                return Err(adb_failure(name, &reason));
+            }
+            Err(PdError::new(
+                "link_secret",
+                format!("Pocketdroid could not write the Link secret on \"{name}\"."),
+            )
+            .with_fix("Wait until Android finished booting, then run the install command again.")
+            .with_details(reason.trim().to_string()))
+        };
+        run(vec!["shell".to_string(), "mkdir".to_string(), "-p".to_string(), files_dir])?;
+        run(vec![
+            "push".to_string(),
+            temp_path.display().to_string(),
+            staged_path.clone(),
+        ])?;
+        // Shared storage shows the pushed file as owned by shell, so 0600 blocked the app.
+        // 0644 lets the app read it; the Android/data folder keeps other apps out.
+        run(vec!["shell".to_string(), "chmod".to_string(), "644".to_string(), staged_path.clone()])?;
+        // Rename after chmod so the app never reads a partial or unreadable secret file.
+        run(vec!["shell".to_string(), "mv".to_string(), staged_path, secret_path])?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&temp_path);
+    result
+}
+
+fn cmd_link_start(backend: &VmBackend, instance: &str, json: bool) -> Result<()> {
+    let cfg = resolve(backend, instance)?;
+    let (name, adb_bin, serial) = running_adb(backend, &cfg.id, json)?;
+    start_link_app(&name, &adb_bin, &serial)?;
+    if json {
+        print_json(&json!({"ok": true, "instance": name, "action": "start", "started": true}));
+    } else {
+        println!("Started Pocketdroid Link on \"{name}\".");
+    }
+    Ok(())
+}
+
+fn link_error(name: &str, error: LinkError) -> PdError {
+    let auth_error = || {
+        PdError::new(
+            "link_auth",
+            format!("Pocketdroid Link on \"{name}\" did not accept this PC's secret."),
+        )
+        .with_fix(format!(
+            "Run `pocketdroid link \"{name}\" install` again to write a new secret and restart the app."
+        ))
+    };
+    let unavailable = |details: String| {
+        PdError::new(
+            "link_unavailable",
+            format!("Pocketdroid Link is not running on \"{name}\" or did not answer."),
+        )
+        .with_fix(format!(
+            "Open Pocketdroid Link on the Android, or run `pocketdroid link \"{name}\" start` or `install`, then try again."
+        ))
+        .with_details(details)
+    };
+    let protocol_error = |reason: String| {
+        PdError::new(
+            "link_protocol",
+            format!("Pocketdroid Link on \"{name}\" sent an answer that Pocketdroid could not read."),
+        )
+        .with_fix(format!(
+            "Update the Link app with `pocketdroid link \"{name}\" install` and try again."
+        ))
+        .with_details(reason)
+    };
+    match error {
+        LinkError::InvalidSecret(reason) => PdError::new(
+            "invalid_config",
+            format!("The Link secret for \"{name}\" is damaged."),
+        )
+        .with_fix(format!(
+            "Run `pocketdroid link \"{name}\" install` again to write a new secret."
+        ))
+        .with_details(reason),
+        LinkError::Auth => auth_error(),
+        LinkError::Remote { code, message } => match code.as_str() {
+            "auth" => auth_error(),
+            "no_permission" => PdError::new(
+                "link_no_permission",
+                format!("Pocketdroid Link on \"{name}\" needs an Android permission."),
+            )
+            .with_fix("Open Pocketdroid Link on the Android and allow Notification access (for notifications) or Usage access (for the foreground app).")
+            .with_details(message),
+            "bad_request" => PdError::new(
+                "invalid_args",
+                format!("Pocketdroid Link did not accept that request for \"{name}\"."),
+            )
+            .with_fix("Check the options, for example --limit between 1 and 100.")
+            .with_details(message),
+            "unsupported" => PdError::new(
+                "link_unsupported",
+                format!("Pocketdroid Link on \"{name}\" does not support that request."),
+            )
+            .with_fix(format!(
+                "Update the Link app with `pocketdroid link \"{name}\" install`."
+            ))
+            .with_details(message),
+            _ => PdError::new(
+                "link_error",
+                if message.is_empty() {
+                    format!("Pocketdroid Link on \"{name}\" returned an error.")
+                } else {
+                    format!("Pocketdroid Link on \"{name}\": {message}")
+                },
+            )
+            .with_details(format!("code: {code}")),
+        },
+        LinkError::Timeout => PdError::new(
+            "link_timeout",
+            format!("Pocketdroid Link on \"{name}\" did not answer."),
+        )
+        .with_fix(format!(
+            "Open Pocketdroid Link on the Android and try again. If it still fails, run `pocketdroid link \"{name}\" install`."
+        )),
+        LinkError::ConnectionClosed => unavailable("connection closed".to_string()),
+        LinkError::Io(error) => unavailable(error.to_string()),
+        LinkError::Protocol(reason) => protocol_error(reason),
+        LinkError::InvalidNonce(reason) => protocol_error(reason),
+        LinkError::LineTooLong => protocol_error("message larger than 1 MiB".to_string()),
+    }
+}
+
+/// Connect to the forwarded Link port, with a short wait for a just-started app.
+fn connect_link(port: u16, secret: &str) -> std::result::Result<LinkClient, LinkError> {
+    let mut attempts = 0;
+    loop {
+        match LinkClient::connect(port, secret) {
+            Ok(client) => return Ok(client),
+            Err(error)
+                if matches!(&error, LinkError::ConnectionClosed | LinkError::Io(_))
+                    && attempts < 10 =>
+            {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn cmd_link_query(
+    backend: &VmBackend,
+    instance: &str,
+    action: &str,
+    limit: Option<u32>,
+    json: bool,
+) -> Result<()> {
+    let mut cfg = resolve(backend, instance)?;
+    let (name, adb_bin, serial) = running_adb(backend, &cfg.id, json)?;
+    let forward_args = vec![
+        "forward".to_string(),
+        "tcp:0".to_string(),
+        format!("localabstract:{LINK_SOCKET}"),
+    ];
+    let (ok, out, err) = adb::adb_output_timeout(
+        &adb_bin,
+        &serial,
+        &forward_args,
+        Duration::from_secs(15),
+    )?;
+    if !ok {
+        return Err(adb_failure(&name, &err));
+    }
+    let port_text = out.trim().lines().last().unwrap_or("").trim();
+    let port: u16 = port_text.parse().map_err(|_| {
+        PdError::new(
+            "adb_error",
+            "adb did not return a local port for Pocketdroid Link.",
+        )
+        .with_fix("Check that Android finished booting, then try again.")
+        .with_details(format!("{out}{err}").trim().to_string())
+    })?;
+
+    let result = (|| -> Result<Value> {
+        let mut client = match connect_link(port, &cfg.link_secret) {
+            Ok(client) => client,
+            Err(LinkError::Auth) => {
+                // A failed app MAC means the host probably reached another process on the local socket.
+                // Rotate the secret and restart the Link app, then try once more.
+                let secret = generate_secret_hex();
+                push_link_secret(&name, &adb_bin, &serial, &secret)?;
+                cfg.link_secret = secret;
+                save_instance(&backend.store, &cfg)?;
+                start_link_app(&name, &adb_bin, &serial)?;
+                connect_link(port, &cfg.link_secret).map_err(|error| link_error(&name, error))?
+            }
+            Err(error) => return Err(link_error(&name, error)),
+        };
+        match action {
+            "status" => {
+                let status = client.status().map_err(|error| link_error(&name, error))?;
+                let status_value = serde_json::to_value(&status).map_err(|error| {
+                    PdError::new("internal", "Could not format the Link status.")
+                        .with_details(error.to_string())
+                })?;
+                if !json {
+                    println!("Pocketdroid Link on \"{name}\":");
+                    println!("  App:                 {}", status.app);
+                    println!("  Android:             {} (API {})", status.android, status.sdk);
+                    println!(
+                        "  Notification access: {}",
+                        if status.notification_access {
+                            "allowed"
+                        } else {
+                            "not allowed"
+                        }
+                    );
+                    println!(
+                        "  Usage access:        {}",
+                        if status.usage_access {
+                            "allowed"
+                        } else {
+                            "not allowed"
+                        }
+                    );
+                    if !status.notification_access || !status.usage_access {
+                        println!("Open Pocketdroid Link on the Android to allow the missing access.");
+                    }
+                }
+                Ok(json!({
+                    "ok": true,
+                    "instance": name,
+                    "action": "status",
+                    "status": status_value
+                }))
+            }
+            "notifications" => {
+                let result = client
+                    .notifications(limit)
+                    .map_err(|error| link_error(&name, error))?;
+                let notifications_value = serde_json::to_value(&result.notifications)
+                    .map_err(|error| {
+                        PdError::new("internal", "Could not format the Link notifications.")
+                            .with_details(error.to_string())
+                    })?;
+                if !json {
+                    if result.notifications.is_empty() {
+                        println!("No active notifications on \"{name}\".");
+                    } else {
+                        println!("Active notifications on \"{name}\":");
+                        for item in &result.notifications {
+                            let title = item.title.replace('\r', " ").replace('\n', " ");
+                            let text = item.text.replace('\r', " ").replace('\n', " ");
+                            if text.trim().is_empty() {
+                                println!("  {}: {}", item.package, title.trim());
+                            } else {
+                                println!("  {}: {} — {}", item.package, title.trim(), text.trim());
+                            }
+                        }
+                    }
+                }
+                Ok(json!({
+                    "ok": true,
+                    "instance": name,
+                    "action": "notifications",
+                    "notifications": notifications_value
+                }))
+            }
+            "foreground" => {
+                let result = client
+                    .foreground()
+                    .map_err(|error| link_error(&name, error))?;
+                if !json {
+                    match &result.package {
+                        Some(package) => {
+                            println!("Foreground app on \"{name}\": {package}")
+                        }
+                        None => println!("No foreground app was reported on \"{name}\"."),
+                    }
+                }
+                Ok(json!({
+                    "ok": true,
+                    "instance": name,
+                    "action": "foreground",
+                    "package": result.package
+                }))
+            }
+            _ => unreachable!(),
+        }
+    })();
+
+    let remove_args = vec![
+        "forward".to_string(),
+        "--remove".to_string(),
+        format!("tcp:{port}"),
+    ];
+    let _ = adb::adb_output_timeout(&adb_bin, &serial, &remove_args, Duration::from_secs(10));
+    let value = result?;
+    if json {
+        print_json(&value);
+    }
+    Ok(())
 }
 
 fn cmd_install(backend: &VmBackend, instance: &str, file: &Path, json: bool) -> Result<()> {

@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 pocketdroid-core = { path = "../pocketdroid-core" }
 pocketdroid-backend-vm = { path = "../pocketdroid-backend-vm" }
+pocketdroid-link-protocol = { path = "../pocketdroid-link-protocol" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

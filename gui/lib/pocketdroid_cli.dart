@@ -37,8 +37,14 @@ abstract class PocketdroidService {
   Future<InstanceInfo> rename(String name, String newName);
   Future<List<InstalledApp>> apps(String name);
   Future<void> launchApp(String name, String package);
+  Future<void> openAppWindow(String name, String package);
   Future<void> uninstallApp(String name, String package);
   Future<void> installApk(String name, String path);
+  Future<void> installLink(String name);
+  Future<void> startLink(String name);
+  Future<LinkStatus> linkStatus(String name);
+  Future<List<LinkNotification>> linkNotifications(String name, {int limit = 20});
+  Future<String?> linkForeground(String name);
   Future<List<AddonInfo>> addons(String name);
 }
 
@@ -270,6 +276,11 @@ class PocketdroidCli implements PocketdroidService {
   }
 
   @override
+  Future<void> openAppWindow(String name, String package) async {
+    await _runJson(['app-window', name, package]);
+  }
+
+  @override
   Future<void> uninstallApp(String name, String package) async {
     await _runJson(['uninstall', name, package, '--yes']);
   }
@@ -277,6 +288,50 @@ class PocketdroidCli implements PocketdroidService {
   @override
   Future<void> installApk(String name, String path) async {
     await _runJson(['install', name, path]);
+  }
+
+  @override
+  Future<void> installLink(String name) async {
+    await _runJson(['link', name, 'install']);
+  }
+
+  @override
+  Future<void> startLink(String name) async {
+    await _runJson(['link', name, 'start']);
+  }
+
+  @override
+  Future<LinkStatus> linkStatus(String name) async {
+    final json = await _runJson(['link', name, 'status']);
+    final status = json['status'];
+    if (status is Map<String, dynamic>) return LinkStatus.fromJson(status);
+    throw PocketdroidException(
+      'Pocketdroid Link gave an answer that the app could not read.',
+    );
+  }
+
+  @override
+  Future<List<LinkNotification>> linkNotifications(
+    String name, {
+    int limit = 20,
+  }) async {
+    final json = await _runJson([
+      'link',
+      name,
+      'notifications',
+      '--limit',
+      '$limit',
+    ]);
+    return (json['notifications'] as List<dynamic>? ?? const [])
+        .map((e) => LinkNotification.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  @override
+  Future<String?> linkForeground(String name) async {
+    final json = await _runJson(['link', name, 'foreground']);
+    final package = json['package'];
+    return package is String ? package : null;
   }
 
   @override

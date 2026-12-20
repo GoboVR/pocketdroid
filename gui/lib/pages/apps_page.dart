@@ -154,12 +154,15 @@ class _AppsPageState extends State<AppsPage> {
                       ),
                     ),
                   )
-                else if (canUse)
+                else if (canUse) ...[
                   _AppsPanel(
                     key: _panelKey,
                     controller: c,
                     instance: selected,
                   ),
+                  const SizedBox(height: 16),
+                  _LinkCard(controller: c, instanceName: selected.name),
+                ],
               ],
             ],
           ),
@@ -250,6 +253,17 @@ class _AppsPanelState extends State<_AppsPanel> {
       await c.launchApp(_name, app.package);
       if (!mounted) return;
       showSnack(context, 'Asked Android to open ${app.package}.');
+    } catch (e) {
+      if (!mounted) return;
+      await showErrorDialog(context, e);
+    }
+  }
+
+  Future<void> _openWindow(InstalledApp app) async {
+    try {
+      await c.openAppWindow(_name, app.package);
+      if (!mounted) return;
+      showSnack(context, 'Opened ${app.package} in its own window.');
     } catch (e) {
       if (!mounted) return;
       await showErrorDialog(context, e);
@@ -372,6 +386,7 @@ class _AppsPanelState extends State<_AppsPanel> {
               app: _apps[i],
               enabled: !c.busy,
               onOpen: () => _launch(_apps[i]),
+              onOpenWindow: () => _openWindow(_apps[i]),
               onUninstall: () => _uninstall(_apps[i]),
             ),
           ],
@@ -386,12 +401,14 @@ class _AppRow extends StatelessWidget {
     required this.app,
     required this.enabled,
     required this.onOpen,
+    required this.onOpenWindow,
     required this.onUninstall,
   });
 
   final InstalledApp app;
   final bool enabled;
   final VoidCallback onOpen;
+  final VoidCallback onOpenWindow;
   final VoidCallback onUninstall;
 
   @override
@@ -410,11 +427,290 @@ class _AppRow extends StatelessWidget {
             child: const Text('Open'),
           ),
           TextButton(
+            key: ValueKey('app-window-${app.package}'),
+            onPressed: enabled ? onOpenWindow : null,
+            child: const Text('Open in window'),
+          ),
+          TextButton(
             key: ValueKey('app-uninstall-${app.package}'),
             onPressed: enabled ? onUninstall : null,
             child: const Text('Uninstall'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LinkCard extends StatefulWidget {
+  const _LinkCard({required this.controller, required this.instanceName});
+
+  final AppController controller;
+  final String instanceName;
+
+  @override
+  State<_LinkCard> createState() => _LinkCardState();
+}
+
+class _LinkCardState extends State<_LinkCard> {
+  AppController get c => widget.controller;
+  String get _name => widget.instanceName;
+
+  LinkStatus? _status;
+  String? _error;
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LinkCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.instanceName != _name || oldWidget.controller != c) {
+      _status = null;
+      _error = null;
+      _loading = true;
+      _load();
+    }
+  }
+
+  String _errorText(Object error) {
+    if (error is PocketdroidException) {
+      final fix = error.fix;
+      return fix == null || fix.isEmpty ? error.message : '${error.message}\n$fix';
+    }
+    return 'Could not reach Pocketdroid Link: $error';
+  }
+
+  Future<void> _load() async {
+    final name = _name;
+    try {
+      final status = await c.linkStatus(name);
+      if (!mounted || _name != name) return;
+      setState(() {
+        _status = status;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || _name != name) return;
+      setState(() {
+        _status = null;
+        _error = _errorText(e);
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_busy || _loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    await _load();
+  }
+
+  Future<void> _run(Future<void> Function() action, String done) async {
+    if (_busy) return;
+    final name = _name;
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (!mounted || _name != name) return;
+      showSnack(context, done);
+      await _refresh();
+    } catch (e) {
+      if (!mounted) return;
+      await showErrorDialog(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showNotifications() async {
+    final name = _name;
+    try {
+      final items = await c.linkNotifications(name);
+      if (!mounted || _name != name) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Active notifications'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: items.isEmpty
+                  ? const Text('No active notifications.')
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final item in items)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.title.isEmpty
+                                      ? item.package
+                                      : '${item.title} (${item.package})',
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                if (item.text.isNotEmpty) Text(item.text),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showErrorDialog(context, e);
+    }
+  }
+
+  Future<void> _showForeground() async {
+    final name = _name;
+    try {
+      final package = await c.linkForeground(name);
+      if (!mounted || _name != name) return;
+      showSnack(
+        context,
+        package == null
+            ? 'No foreground app was reported.'
+            : 'Foreground app: $package',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showErrorDialog(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = _status;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.link, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Pocketdroid Link',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const Text(
+                        'Read Android status, active notifications and the foreground app from this PC.',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else if (status != null) ...[
+              Text(
+                'Version ${status.app} on Android ${status.android} (API ${status.sdk}).',
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 16,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Notification access: ${status.notificationAccess ? 'Allowed' : 'Not allowed'}',
+                  ),
+                  Text(
+                    'Usage access: ${status.usageAccess ? 'Allowed' : 'Not allowed'}',
+                  ),
+                ],
+              ),
+            ] else if (_error != null)
+              Text(_error!, style: TextStyle(color: scheme.onSurfaceVariant)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('link-refresh'),
+                  onPressed: _busy || _loading ? null : _refresh,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Refresh Link'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('link-install'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          () => c.installLink(_name),
+                          'Installed Pocketdroid Link on "$_name".',
+                        ),
+                  icon: const Icon(Icons.install_mobile),
+                  label: const Text('Install Link'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('link-start'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          () => c.startLink(_name),
+                          'Started Pocketdroid Link on "$_name".',
+                        ),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Start Link'),
+                ),
+                if (status != null)
+                  OutlinedButton.icon(
+                    key: const Key('link-notifications'),
+                    onPressed: _busy ? null : _showNotifications,
+                    icon: const Icon(Icons.notifications_outlined),
+                    label: const Text('Show notifications'),
+                  ),
+                if (status != null)
+                  OutlinedButton.icon(
+                    key: const Key('link-foreground'),
+                    onPressed: _busy ? null : _showForeground,
+                    icon: const Icon(Icons.apps_outlined),
+                    label: const Text('Foreground app'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

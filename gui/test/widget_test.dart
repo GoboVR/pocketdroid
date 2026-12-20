@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketdroid_gui/app_controller.dart';
 import 'package:pocketdroid_gui/main.dart';
 import 'package:pocketdroid_gui/models.dart';
 import 'package:pocketdroid_gui/pocketdroid_cli.dart';
@@ -69,8 +70,29 @@ class FakeService implements PocketdroidService {
   List<InstalledApp> appsValue = [];
   List<AddonInfo> addonsValue = [];
   String? lastLaunched;
+  String? lastAppWindow;
   String? lastUninstalled;
   String? lastApkPath;
+  String? lastLinkInstalled;
+  String? lastLinkStarted;
+  LinkStatus linkStatusValue = const LinkStatus(
+    protocol: 1,
+    app: '1.0.0',
+    android: '13',
+    sdk: 33,
+    notificationAccess: true,
+    usageAccess: true,
+  );
+  List<LinkNotification> linkNotificationsValue = const [
+    LinkNotification(
+      key: 'k1',
+      package: 'org.fdroid.fdroid',
+      title: 'F-Droid',
+      text: 'Updates ready',
+      postedAt: 1,
+    ),
+  ];
+  String? linkForegroundValue = 'org.fdroid.fdroid';
   CreateOptions? lastCreate;
   String? lastSetup;
   String? lastDeleted;
@@ -202,6 +224,11 @@ class FakeService implements PocketdroidService {
   }
 
   @override
+  Future<void> openAppWindow(String name, String package) async {
+    lastAppWindow = '$name/$package';
+  }
+
+  @override
   Future<void> uninstallApp(String name, String package) async {
     lastUninstalled = package;
     appsValue = appsValue.where((a) => a.package != package).toList();
@@ -211,6 +238,28 @@ class FakeService implements PocketdroidService {
   Future<void> installApk(String name, String path) async {
     lastApkPath = path;
   }
+
+  @override
+  Future<void> installLink(String name) async {
+    lastLinkInstalled = name;
+  }
+
+  @override
+  Future<void> startLink(String name) async {
+    lastLinkStarted = name;
+  }
+
+  @override
+  Future<LinkStatus> linkStatus(String name) async => linkStatusValue;
+
+  @override
+  Future<List<LinkNotification>> linkNotifications(
+    String name, {
+    int limit = 20,
+  }) async => List.of(linkNotificationsValue);
+
+  @override
+  Future<String?> linkForeground(String name) async => linkForegroundValue;
 
   @override
   Future<List<AddonInfo>> addons(String name) async => List.of(addonsValue);
@@ -563,6 +612,12 @@ void main() {
     expect(service.lastLaunched, 'org.fdroid.fdroid');
 
     await tester.tap(
+      find.byKey(const ValueKey('app-window-org.fdroid.fdroid')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.lastAppWindow, 'Work/org.fdroid.fdroid');
+
+    await tester.tap(
       find.byKey(const ValueKey('app-uninstall-com.example.notes')),
     );
     await tester.pumpAndSettle();
@@ -571,6 +626,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.lastUninstalled, 'com.example.notes');
     expect(find.text('com.example.notes'), findsNothing);
+  });
+
+  testWidgets('apps page shows Pocketdroid Link status and actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = FakeService();
+    service.instancesValue = [makeInstance(name: 'Work', running: true)];
+    await pumpApp(tester, service);
+
+    await tester.tap(find.text('Apps').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Pocketdroid Link'), findsOneWidget);
+    expect(
+      find.text('Version 1.0.0 on Android 13 (API 33).'),
+      findsOneWidget,
+    );
+    expect(find.text('Notification access: Allowed'), findsOneWidget);
+    expect(find.text('Usage access: Allowed'), findsOneWidget);
+
+    final install = find.byKey(const Key('link-install'));
+    await tester.ensureVisible(install);
+    await tester.pumpAndSettle();
+    await tester.tap(install);
+    await tester.pumpAndSettle();
+    expect(service.lastLinkInstalled, 'Work');
+
+    final start = find.byKey(const Key('link-start'));
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(service.lastLinkStarted, 'Work');
+
+    final notifications = find.byKey(const Key('link-notifications'));
+    await tester.ensureVisible(notifications);
+    await tester.pumpAndSettle();
+    await tester.tap(notifications);
+    await tester.pumpAndSettle();
+    expect(find.text('Active notifications'), findsOneWidget);
+    expect(find.text('F-Droid (org.fdroid.fdroid)'), findsOneWidget);
+    expect(find.text('Updates ready'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    final foreground = find.byKey(const Key('link-foreground'));
+    await tester.ensureVisible(foreground);
+    await tester.pumpAndSettle();
+    await tester.tap(foreground);
+    await tester.pumpAndSettle();
+    expect(find.text('Foreground app: org.fdroid.fdroid'), findsOneWidget);
   });
 
   testWidgets('apps page asks to start a stopped Android', (tester) async {
@@ -804,5 +912,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('What is Pocketdroid?'), findsOneWidget);
     expect(find.text('First setup'), findsOneWidget);
+  });
+
+  test('start and stop send desktop notifications', () async {
+    final service = FakeService();
+    service.instancesValue = [makeInstance()];
+    final notifications = <String>[];
+    final controller = AppController(
+      service: service,
+      prefsStore: tempStore(),
+      onNotify: (title, body) => notifications.add('$title|$body'),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.start('Work');
+    await controller.stop('Work');
+
+    expect(notifications, [
+      'Android started|Work is running.',
+      'Android stopped|Work stopped.',
+    ]);
   });
 }

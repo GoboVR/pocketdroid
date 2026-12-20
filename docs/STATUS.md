@@ -531,7 +531,7 @@ D-034.
 - Remaining later work: Apps/Add-ons pages, tray/notifications/per-app windows, flutter_rust_bridge
   (D-029), macOS build/test, GPU acceleration (D-028), real admin QEMU install test.
 
-## Old Android images — legacy BIOS + ISO (built, 2026-12-19; uncommitted)
+## Old Android images — legacy BIOS + ISO (built, 2026-12-19)
 User instruction: add the legacy BIOS + ISO boot path and one tested Android-x86 entry on the DELL, then
 expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog sources in D-035.
 
@@ -702,8 +702,163 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   (stopped)`, the start-first message and disabled Refresh. The both-supported SuperSU warning on Android
   7.0/7.1 was covered by unit/widget tests, not the real GUI. No add-on was installed or removed; all test
   data and temp files were removed.
-- **Remaining for Phase 6:** tray and notifications, per-app windows, flutter_rust_bridge (D-029), macOS
-  build/test, GPU acceleration, and the 1.0 release (version bump, remove or replace `v0.1.0`).
+### Tray and desktop notifications (2026-12-20)
+- Added `gui/lib/desktop.dart` with a small `DesktopBackend` interface and `DesktopIntegration`:
+  `NativeDesktopBackend` uses `tray_manager` 0.9.2 for a tray icon with **Show Pocketdroid** and
+  **Quit Pocketdroid** menu items, `window_manager` 0.7.2 to hide the window on close, and
+  `flutter_local_notifications` 23.2.0 for desktop notifications.
+- Closing the window hides it to the tray and shows a one-time notice that Pocketdroid is still running.
+  Tray click or Show restores and focuses the window; Quit removes the tray icon and exits. Starting and
+  stopping an instance sends **Android started** / **Android stopped** notifications.
+- Added `gui/assets/tray_icon.png` (from the macOS app icon), dependencies in `gui/pubspec.yaml`, and
+  `gui/pubspec.lock` plus the Flutter 3.50 `gui/analysis_options.yaml` excludes.
+- Fake-backend tests in `gui/test/desktop_test.dart` cover tray setup, show, the one-time hide notice,
+  quit and notifications; `gui/test/widget_test.dart` covers start/stop notifications.
+- Checks on the DELL: `flutter pub get` passed, `flutter analyze --no-pub` found no issues, and
+  `flutter test --no-pub` passed 33 tests with 3 skipped. The SSH session timed out while the Linux
+  release build was running, but the bundle finished at 23:41. After the DELL came back online, the
+  release app started on KDE Wayland and `org.kde.StatusNotifierWatcher` listed its new tray item
+  (`org.kde.StatusNotifierItem-<pid>-1/StatusNotifierItem`); no plugin init errors were logged
+  (`flutter_local_notifications` initialized without error). The start/stop popup, close-to-tray hide and
+  Quit action were checked later in the real GUI (see below). The temporary copy `~/tmp/pd-phase6` on the
+  DELL was removed.
+- `docs/LINK_PROTOCOL.md` is now the final small v1 (D-042): mutual HMAC-SHA256 authentication, JSON
+  lines, and only `status`, `notifications.list` and `apps.foreground`; clipboard was removed in the
+  fresh-eyes review. A malformed request with no valid id returns `id: null`. Dismiss, launch, file
+  transfer, streaming and virtual displays are not in v1; per-app windows use scrcpy from the host
+  (D-043).
+- **Remaining for Phase 6:** `flutter_rust_bridge` stays deferred (D-029 review), macOS build/test, GPU
+  acceleration (D-028), and the 1.0 release (version bump, remove or replace `v0.1.0`). The tray and
+  notification live checks are recorded below.
+
+### Companion app, per-app windows and live Link test (2026-12-20)
+- **Fresh-eyes review changes (D-041 to D-043):** Link v1 now has mutual HMAC-SHA256, `status`,
+  `notifications.list` and `apps.foreground` only (clipboard removed), and returns `id: null` for a
+  malformed request with no valid id. Host crate `crates/pocketdroid-link-protocol` and CLI `link`
+  commands (`install`, `start`, `status`, `notifications`, `foreground`) were added; `link install`
+  installs the APK, writes the secret through a 0600 host temp file with `adb push` (never on a shell
+  command line), sets the device file mode, saves `link_secret` and starts the app. A failed app MAC
+  rotates the secret, restarts the app and retries once.
+- **Companion app:** `companion/` is a Kotlin app (package `org.pocketdroid.link`, version 1.0.0, min
+  Android 10, target 35, no `INTERNET` permission, no telemetry, no stored history). `LinkService` is a
+  foreground service on the Android abstract local socket `pocketdroid_link`; `LinkNotificationListener`
+  reads active notifications; `MainActivity` shows Notification access and Usage access states and opens
+  the Android settings pages. Debug and unsigned release APKs build on the DELL.
+- **Per-app windows:** `crates/pocketdroid-core/src/scrcpy.rs` finds scrcpy (`POCKETDROID_SCRCPY`, next to
+  `pocketdroid`, then `PATH`), validates package/title/serial/display and detaches it. Android 13+ gets
+  `--new-display=WxH/DPI --start-app=<package> --no-vd-system-decorations`; older Android launches the
+  app and mirrors the main screen. CLI: `pocketdroid app-window <instance> <package>`. GUI: **Open in
+  window** per app and the Pocketdroid Link card on the Apps page.
+- **Live test on the DELL (LineageOS 24.0 x86_64, KVM, Android 17, scrcpy 5.0.1, KDE Wayland):**
+  `POCKETDROID_HOME=~/tmp/pd-live` created `LinkTest`; the first automatic setup failed at USB debugging
+  and `pocketdroid setup LinkTest` finished (`Setup: done`). Headless start booted (`Booted: yes`,
+  fast KVM). `link install --apk ~/tmp/pd-link/pocketdroid-link-debug.apk` installed and started Link;
+  adb granted the notification listener and usage access. `link status` reported app 1.0.0, Android 17
+  (API 37), notification and usage access allowed; `link notifications --limit 5` listed active
+  notifications; `link foreground` returned `com.android.settings` and later `org.pocketdroid.link`.
+  A wrong `link_secret` in `instance.toml` was rotated and the retry succeeded (`ROTATED`). `app-window
+  LinkTest org.pocketdroid.link --json` reported `mode: virtual_display`, scrcpy PID alive after 10 s,
+  and Android showed a 1280x800 @ 240 dpi virtual display owned by scrcpy. The release Link card and
+  Open in window button were clicked through later in the real GUI (see the real-GUI section below).
+- **Two bugs found and fixed by the live test:** (1) Android refuses a TCP `ServerSocket` without the
+  `INTERNET` permission, even on loopback, so Link moved from `127.0.0.1:47321` to the abstract local
+  socket `pocketdroid_link` with `adb forward tcp:0 localabstract:pocketdroid_link`; the app still has no
+  `INTERNET` permission. (2) The pushed secret file was owned by `shell` in shared storage, so mode 0600
+  blocked the app from reading it; the host now sets mode 0644 (the `Android/data/<package>` folder keeps
+  other apps out). The companion also now accepts only 64 lowercase hex characters, as the protocol
+  says.
+- **Second fresh-eyes review (later 2026-12-20):** companion socket reads now set `socket.soTimeout =
+  15_000`, so an idle local client cannot hold a handler thread forever. The host pushes the secret to
+  `link_secret.new`, checks every adb step (`mkdir`, `push`, `chmod 644`, `mv`) and only then renames it
+  to `link_secret`, so the app never reads a partial file and a failed chmod or rename stops `install`
+  with a clear error. The CLI retries transient local connection errors (`ConnectionClosed`/`Io`) for up
+  to 2.5 s, fixing the first `link status` right after `link install`. Stale "loopback/port" texts in
+  `MainActivity`, `AndroidManifest.xml`, `LinkService` comment, `companion/README.md` and docs were
+  replaced with local-socket wording.
+- **Checks after the fixes (DELL), repeated after the second review:** `cargo test --workspace` passed
+  (27 + 33 + 8 tests, 0 failed),
+  `cargo build --release -p pocketdroid-cli` passed, `flutter analyze --no-pub` found no issues,
+  `flutter test --no-pub` passed 37 tests with 3 skipped, `flutter build linux --release` passed; the
+  debug and unsigned release companion APKs built. `Cargo.lock` md5 `ff9d1370ffbb9a9c4204d9f49b1dfc57`
+  did not change.
+- **Second DELL live Link test (after the review):** fresh `LinkTest` on LineageOS 24.0 (Android 17):
+  `link status`, `link notifications --limit 5` and `link foreground` all returned `ok: true` immediately
+  after `link install` (the 2.5 s connect retry worked). The device folder held only `link_secret` (64
+  bytes, mode `0644`, owner `shell`); no `link_secret.new` remained. A wrong secret in `instance.toml`
+  was rotated and the retry succeeded; `app-window` again reported `mode: virtual_display`. The instance
+  and temp files were removed again.
+- **GALLAGHER LineageOS 20 build:** the first build ended at 03:55 because `weekly-reboot.timer`
+  rebooted GALLAGHER at 03:55:31 (not a build crash). The real pre-reboot error was `ninja: outputs
+  should be files, not directories: out/target/product/virtio_x86_64/obj/KERNEL_OBJ`: `vendor/lineage/
+  build/tasks/kernel.mk` defined make targets for directories, and kati turned them into ninja edges
+  after the directory already existed. Patched `kernel.mk` on GALLAGHER to remove the directory-target
+  rules and run `mkdir -p` inside the recipes (`KERNEL_OUT`, helper defconfig targets, recovery). Swap
+  `/home/user/swap-lineage20` (24 GiB, plus 2 GiB `/swapfile`) is active again after the reboot. The
+  build was restarted in tmux `lineage20` at 09:27 EST; it regenerated the 728 MB build ninja file
+  (the `KERNEL_OBJ` edge is gone from the new file) and is running ninja (slow on 11 GiB RAM/low CPU,
+  -j2). The jarvis systemd user unit
+  `pocketdroid-lineage20-watch` was recreated and is active; it sends one Telegram message when the
+  session ends. Output images/SHA-256 are not ready yet. Next `weekly-reboot.timer` run is 2026-12-27
+  03:55 EST.
+- **Cleanup:** `LinkTest` stopped and deleted, `~/tmp/pd-live`, `~/tmp/pd-phase6`, test scripts and logs
+  removed on the DELL after the checks; `~/tmp/pd-link` APKs kept for later tests.
+- **Not tested:** the release APK is unsigned; Link was tested with the debug APK on LineageOS 24.0
+  only (Android 10–12 paths and older app-window mirror path are unit-tested only); Windows/macOS Link
+  and per-app windows are untested.
+
+### Real-GUI checks: Link card, Open in window, tray and notifications (2026-12-20, DELL)
+- **Setup:** Linux release GUI (`~/tmp/pd-phase6/gui/build/linux/x64/release/bundle/pocketdroid_gui`)
+  with `GDK_BACKEND=x11`, `POCKETDROID_HOME=~/tmp/pd-gui`, `POCKETDROID_CLI=~/tmp/pd-phase6/target/release/pocketdroid`,
+  the extracted QEMU modules in `QEMU_MODULE_DIR`/`LD_LIBRARY_PATH`, and `pocketdroid-link.apk` beside
+  the CLI. The test instance `GuiLink` (LineageOS 24.0, Android 17, KVM) was created, set up, started
+  headless, and had Link installed with Notification access and Usage access allowed via adb. The KDE
+  Plasma desktop was 1366×768; XTest clicks on the XWayland window and `spectacle` screenshots were used.
+- **Apps page and Link card:** the Apps page showed `GuiLink`, the `org.pocketdroid.link` row and the
+  Pocketdroid Link card with `Version 1.0.0 on Android 17 (API 37).`, `Notification access: Allowed` and
+  `Usage access: Allowed`. **Refresh Link** reloaded the same status; **Install Link** showed `Installed
+  Pocketdroid Link on "GuiLink".`; **Start Link** showed `Started Pocketdroid Link on "GuiLink".`;
+  **Show notifications** opened `Active notifications` showing `Pocketdroid Link (org.pocketdroid.link)` /
+  `Pocketdroid Link is ready` and the Android notification list; **Foreground app** showed `Foreground app:
+  org.pocketdroid.link`.
+- **Open in window:** the **Open in window** button next to `org.pocketdroid.link` opened a window
+  `org.pocketdroid.link on GuiLink` showing the Link app in a virtual display: the app text `It listens
+  only on a local socket that adb can reach.`, service state `Listening on local socket pocketdroid_link`,
+  and both permissions `Granted`. `/usr/bin/scrcpy -s 127.0.0.1:37979 --no-audio
+  --window-title=org.pocketdroid.link on GuiLink --new-display=1280x800/240
+  --start-app=org.pocketdroid.link --no-vd-system-decorations` was running. The scrcpy window was on
+  native Wayland; XTest could not click its close button, so the helper scrcpy process was stopped at
+  cleanup.
+- **Start/stop notifications:** clicking **Stop** on the GuiLink card stopped the instance (card showed
+  `Stopped` with Start / Start with frame / Start in background). Clicking **Start in background** started
+  it again (`Running`, `Background (no window)`, `Fast (KVM)`). `dbus-monitor` saw
+  `org.freedesktop.Notifications.Notify` from app `pocketdroid_gui` for both: `Android stopped` /
+  `GuiLink stopped.` and `Android started` / `GuiLink is running.`, each with the `default` action
+  `Open Pocketdroid`. **The KDE popups did not show at first because Do Not Disturb was active on the
+  DELL**: `org.freedesktop.Notifications.Inhibited` was `true` and `~/.config/plasmanotifyrc` had
+  `[DoNotDisturb] Until=2027,11,22,...`. In a follow-up check (later 2026-12-20) DND was turned off
+  briefly with the Plasma shortcut `toggle do not disturb`: with a non-fullscreen Pocketdroid window
+  active, `Inhibited` became `false`, and a new `PopTest` instance (LineageOS 24.0, `--no-setup`, created
+  only for this test) was started with **Start in background** and stopped with **Stop**. Screenshots
+  showed both popups on screen: `pocketdroid_gui` / `Android started` / `PopTest is running.` and
+  `pocketdroid_gui` / `Android stopped` / `PopTest stopped.`, each with a close X. DND was then turned back
+  on, and `~/.config/plasmanotifyrc` was restored to its exact original content (SHA-256
+  `6a418d67c95ec9908198308a42c7f0526819115c189d66fbde8bd8ae6fd00dfd`, with `[DoNotDisturb]
+  Until=2027,11,22,15,37,41.65` and `NotificationSoundsMuted=true`); `Inhibited` is `true` again. Note:
+  the DELL had a fullscreen Parsec window active while Pocketdroid was hidden, which also sets
+  `Inhibited` to `true` (KDE `WhenFullscreen` default); that setting was not changed.
+- **Close-to-tray hide, Show and Quit:** clicking the window close X hid the window (the X11 window became
+  unmapped). The GUI process stayed alive, the tray item stayed registered
+  (`org.kde.StatusNotifierItem-143521-1/StatusNotifierItem`, tooltip `Pocketdroid`), and the app called
+  Notify with `Pocketdroid is still running` / `Choose Show Pocketdroid in the tray menu to open the
+  window, or Quit Pocketdroid to exit.` A second close hid the window again without a second notification
+  (one-time notice). The tray menu (`com.canonical.dbusmenu` on `/StatusNotifierItem/Menu`) had items
+  `Show Pocketdroid` and `Quit Pocketdroid`. Activating **Show Pocketdroid** through the tray menu mapped
+  and focused the window again; activating **Quit Pocketdroid** exited the GUI process and removed the
+  tray item. The tray menu items were activated through the tray's DBus menu interface (same click event
+  as a panel menu click), not by physical mouse clicks on the KDE panel.
+- **Cleanup:** `GuiLink` and `PopTest` stopped and deleted; `~/tmp/pd-gui`, `~/tmp/pd-pop`,
+  `~/tmp/pd-phase6` (including the copied APK), the DND config backup, scripts, logs and screenshots were
+  removed on the DELL; no QEMU, scrcpy or GUI process was left. `~/tmp/pd-link` APKs were kept.
 
 ### Known limits
 - Every catalog old version installs automatically on DELL KVM (all 12 entries). Zorin OS KVM and ROG WHPX
@@ -711,8 +866,9 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   prebuilt cache is written only after an automatic install, not from a disk installed by hand.
   Experimental 1.6–4.3 builds may not boot or run modern apps after install, and their welcome screens were
   not finished (adb stays offline until they are). macOS legacy timing is untested.
-- Android 10–15 have no prebuilt image and CM-x86 13.0 is not listed (no published SHA-256), so the current
-  range is 4.4–9.0 old images + LineageOS 16/17.
+- Android 10–15 images are planned as own LineageOS virtio builds before 1.0 (D-040); no image is in the
+  catalog yet. CM-x86 13.0 is not listed (no published SHA-256), so the current range is 4.4–9.0 old images +
+  LineageOS 16/17.
 - Old images have no automatic welcome-screen setup, 800×600 graphics and a ~15 s stop when Android does
   not answer ACPI powerdown (Pocketdroid falls back to QMP quit). Some old images (for example Android-x86
   4.4.4) include Google apps already; the Add-ons page shows that state. Prebuilt old images live in each
@@ -727,10 +883,51 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   Android 4.4–11 and `MindTheGapps` on Android 16–17, microG on Android 4.4+, Magisk on Android 7.0+,
   SuperSU v2.82 on Android 2.3–7.1. The real GUI test used Android-x86 4.4.4; the SuperSU warning on Android
   7.0/7.1 was covered by unit/widget tests only.
+- Tray and desktop notifications are implemented and tested in the real GUI on the DELL: close hides to
+  the tray, the notice is shown once, Show restores, Quit exits, and start/stop call desktop
+  notifications. The start/stop popups were checked with KDE Do Not Disturb turned off briefly: both
+  showed on screen; DND was turned back on and its original config restored. The close button always
+  hides to the tray; there is no setting yet to quit on close. Windows and macOS tray/notifications are
+  not tested.
+- Link v1 and per-app windows were tested live on the DELL with LineageOS 24.0 and the debug Link APK;
+  the release APK is unsigned, and Android 10–12 paths (app-window mirror mode, older permission
+  screens) were only covered by unit tests. The Link GUI card and **Open in window** button were clicked
+  through in the real GUI on the DELL (see the real-GUI section above). Windows and macOS were not
+  tested.
 
 ## Next
-- Build tray and notifications, per-app windows and flutter_rust_bridge (D-029).
-- Add prebuilt image sources for Android 10–15 when available; CM-x86 13.0 needs a published SHA-256.
+- Build per-app windows and flutter_rust_bridge (D-029), the companion app (Pocketdroid Link) from the
+  small v1 protocol, macOS build/test and QEMU bundling choice, and GPU acceleration (D-028) before 1.0
+  (D-040). Tray and desktop notifications are implemented and need a live desktop check.
+- Build own Android 10–15 LineageOS QEMU images (D-040): LineageOS 22.2 Android 15 and 21 Android 14 first,
+  then 20 Android 13; research custom bring-up for Android 10–12. This needs a Linux build machine with
+  64 GB RAM and 400 GB free storage for Android 14/15 (32 GB and 300 GB for Android 11+); the DELL cannot
+  build them. GitHub Actions standard hosted runners are too small; the user wants no spending, so no paid
+  larger runners or paid cloud servers. A free self-hosted runner on owned/family hardware is the only path.
+  Parent's PC GALLAGHER (checked 2026-12-20) has Zorin OS 18.2 x86_64, an i7-7700T (4 cores/8 threads,
+  SSE 4.2 + AVX), 11 GiB RAM, 2 GiB swap and 487 GiB free disk after the VMs and GogglesOS were deleted. The
+  user approved a LineageOS 20 (`lineage-20.0`, `virtio_x86_64`, `user`) test build: 24 GiB swap file
+  `/home/user/swap-lineage20`, LineageOS packages plus `libtinfo5`/`libncurses5` from Ubuntu 23.04 `.deb`
+  files, shallow source sync, `AB_OTA_UPDATER=false`, `breakfast virtio_x86_64 user`, `m -j2 otapackage`,
+  no ccache, no arm64, and no jqssun 24.0 patches. Budget: source up to 120 GiB, `out/` up to 150 GiB,
+  stop below 50 GiB free; run in `tmux` and log to `build.log`. The shallow source sync started on GALLAGHER
+  (2026-12-20, remote background process PID 46611; it will not notify this chat when it ends). The sudo
+  setup script has finished on GALLAGHER: build packages and `libtinfo5`/`libncurses5` are installed and
+  `/home/user/swap-lineage20` (24 GiB) is active with the existing 2 GiB swap (25 GiB total). A `tmux`
+  session `lineage20` runs `/home/user/android/lineage/build-lineage20.sh`: it waits for the first sync to
+  end, runs a quick `repo sync` recheck, checks free disk, sets `AB_OTA_UPDATER=false`, runs `breakfast
+  virtio_x86_64 user` and `m -j2 otapackage`, logs to `build.log`, and writes the output SHA-256 values on
+  success. The first sync ended at 23:51 EST on 2026-12-19 and the recheck passed (`RESYNC_EXIT=0`).
+  `breakfast` first failed because the LineageOS 20 manifest lacked the virtio device projects; its
+  `roomservice.py` step fetched `device/virt/virtio_x86_64`, `device/virt/virtio-common`,
+  `device/virt/virt-common`, `kernel/virt/virtio` and `prebuilts/bootmgr`
+  (`.repo/local_manifests/roomservice.xml`), then `breakfast` succeeded (`BREAKFAST_EXIT=0`) and
+  `m -j2 otapackage` is now running (508 GiB used, 362 GiB free at the last check). A systemd user service
+  on jarvis (`pocketdroid-lineage20-watch`, script `/home/jarvis/bin/pocketdroid-lineage20-watch`) watches
+  the `lineage20` tmux session and sends one Telegram message with success or failure when it ends. Test
+  on DELL KVM and ROG WHPX after the build, then pin SHA-256 and size in the catalog and host the images.
+- Phase 6 next: `flutter_rust_bridge` stays deferred for 1.0 (D-029 review), macOS build/test and QEMU
+  bundling choice, GPU acceleration (D-028), and the 1.0 release.
+- CM-x86 13.0 needs a published SHA-256.
 - Finish with the 1.0 release: bump versions, remove or replace the hidden `v0.1.0` release, make the repo
   public and build release assets (including hosted prebuilt old images if the user wants them).
-- macOS build/test and GPU acceleration (D-028).

@@ -26,9 +26,10 @@ link and use without a terminal.
 > ISO boot, CM-x86 14.1, and experimental 1.6–4.3) are also built in the working tree from 2026-12-19; the
 > automatic installer is tested on every catalog entry (Android-x86 1.6–9.0 and CM-x86 14.1) on Linux
 > (KVM). Tested on Linux (KVM) and
-> on a Windows 11 handheld (WHPX). The macOS GUI build is not tested yet. Android 10–15 have no prebuilt
-> image yet; Apps, add-ons, tray, notifications and the companion app come in later phases. See
-> [docs/STATUS.md](docs/STATUS.md) for what works now.
+> on a Windows 11 handheld (WHPX). The macOS GUI build is not tested yet. Apps, add-ons, tray and
+> notifications, per-app windows and the Pocketdroid Link companion app are in the working tree;
+> Android 10–15 images are planned before 1.0 (D-040). See [docs/STATUS.md](docs/STATUS.md) for what
+> works now.
 
 ## Install
 
@@ -128,7 +129,8 @@ does not match (for example on another QEMU or Windows), start the instance in a
 **Installation** in the Android-x86 boot menu and install it by hand. Old images have no automatic
 welcome-screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. The
 **Experimental** entries (Android 1.6–4.3) may not boot or run modern apps. CM-x86 13.0 is not listed (only
-SHA-1 is published), and Android 10–15 have no prebuilt image yet. Not in `v0.1.0`.
+SHA-1 is published). Android 10–15 images will be built from LineageOS QEMU sources before 1.0 (D-040).
+Not in `v0.1.0`.
 
 ### Windows notes
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
@@ -180,8 +182,9 @@ Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), a
 to the LineageOS welcome screen. Phase 5 added the screen shape selector and the framed device viewer; the
 live VNC frame (720×1560) and phone automatic setup were verified on the DELL, and the Linux/Windows release
 builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. macOS
-(`flutter build macos`) is generated but not tested yet. Apps, add-ons, tray and notifications are not in
-this shell yet (installers are separate, see Install above). Old Android images (4.4–9.0, CM-x86 14.1 and
+(`flutter build macos`) is generated but not tested yet. Apps and Add-ons pages, the tray icon, desktop
+notifications, per-app windows and the Pocketdroid Link card are in the working tree (not in `v0.1.0`;
+see [docs/STATUS.md](docs/STATUS.md)). Old Android images (4.4–9.0, CM-x86 14.1 and
 experimental 1.6–4.0) are included in the working tree with the legacy BIOS + ISO path; automatic install
 was tested on Android-x86 4.4-r5 and 9.0-r2 on Linux, and the other old entries are catalog-only.
 

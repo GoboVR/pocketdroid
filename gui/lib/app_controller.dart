@@ -12,10 +12,14 @@ class AppController extends ChangeNotifier {
     required this.service,
     required this.prefsStore,
     AppPrefs initialPrefs = const AppPrefs(),
+    this.onNotify,
   }) : _prefs = initialPrefs;
 
   final PocketdroidService service;
   final AppPrefsStore prefsStore;
+
+  /// Called for desktop notifications about instance state changes.
+  final void Function(String title, String body)? onNotify;
 
   AppPrefs _prefs;
   AppPrefs get prefs => _prefs;
@@ -137,6 +141,7 @@ class AppController extends ChangeNotifier {
     try {
       final info = await service.start(name, headless: headless, framed: framed);
       await refreshInstances();
+      onNotify?.call('Android started', '${info.name} is running.');
       return info;
     } finally {
       _setBusy(false);
@@ -148,6 +153,7 @@ class AppController extends ChangeNotifier {
     try {
       await service.stop(name);
       await refreshInstances();
+      onNotify?.call('Android stopped', '$name stopped.');
     } finally {
       _setBusy(false);
     }
@@ -216,6 +222,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> openAppWindow(String name, String package) async {
+    _setBusy(true);
+    try {
+      await service.openAppWindow(name, package);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
   Future<void> uninstallApp(String name, String package) async {
     _setBusy(true);
     try {
@@ -232,6 +247,39 @@ class AppController extends ChangeNotifier {
     } finally {
       _setBusy(false);
     }
+  }
+
+  Future<void> installLink(String name) async {
+    _setBusy(true);
+    try {
+      await service.installLink(name);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  Future<void> startLink(String name) async {
+    _setBusy(true);
+    try {
+      await service.startLink(name);
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  Future<LinkStatus> linkStatus(String name) async {
+    return service.linkStatus(name);
+  }
+
+  Future<List<LinkNotification>> linkNotifications(
+    String name, {
+    int limit = 20,
+  }) async {
+    return service.linkNotifications(name, limit: limit);
+  }
+
+  Future<String?> linkForeground(String name) async {
+    return service.linkForeground(name);
   }
 
   Future<List<AddonInfo>> listAddons(String name) async {

@@ -307,6 +307,12 @@ replaceable later. **Consequences:** the GUI needs the `pocketdroid` binary next
 streams yet and each action starts a CLI process; callers see JSON output and exit codes only. FRB remains the
 planned long-term bridge (D-011). The GUI also depends on the standalone `material_ui` 1.x package because
 Flutter 3.50.2 deprecates `package:flutter/material.dart`.
+**2026-12-20 review:** FRB stays deferred for 1.0. The CLI adapter now covers every GUI action (instances,
+Add-ons, Apps, per-app windows, the Link card and status/notifications/foreground) with tested `--json`
+output, and the desktop tray/notifications need native plugins anyway. Moving to FRB needs codegen,
+Cargokit builds on Windows, Linux and macOS, new error mapping and new packaging; it gives no user-visible
+feature until live event streams are needed. Revisit after 1.0 if streaming or lower per-action overhead
+becomes a requirement.
 
 ## D-030 — Windows window mode uses QEMU's GTK display; SDL window freezes when covered
 **2026-12-18 (Phase 3).** On the ROG (Windows 11, QEMU 11.1.0, WHPX) `-display sdl,gl=off` froze Android at
@@ -386,7 +392,7 @@ version-appropriate GApps.
 for 4.4–9.0. Old images need non-virtio graphics, their own GApps choice and the manual setup fallback; they
 are added later as tested catalog entries with their own notes, not in Phase 4.
 
-**Status (2026-12-19):** partly done. The legacy BIOS + ISO path and the old Android-x86 / CM-x86 catalog entries are implemented in D-035; Android 10–15 still have no prebuilt image.
+**Status (2026-12-20):** old Android-x86 / CM-x86 entries are implemented in D-035; Android 10–15 images will be built by us from LineageOS virtio QEMU sources before 1.0 (D-040).
 
 ## D-034 — Screen shapes and device frame viewer (2026-12-19, user idea)
 The user asked for different window sizes (desktop window, phone, tablet) and a phone/tablet border
@@ -577,3 +583,125 @@ show the GApps build in parentheses, for example `GApps (OpenGApps)`.
   this version. SuperSU install needs a custom recovery that Pocketdroid does not provide yet. Compatibility
   ranges and builds are constants in `pocketdroid-core/src/addons.rs`; update them when a catalog version or
   GApps build changes. The old 4.4 image had GApps already installed; no add-on was installed or removed.
+
+## D-040 — 1.0 scope includes companion app, Android 10–15 images and macOS bundling; build own LineageOS QEMU images (2026-12-20)
+**User instructions.** Do all remaining items before 1.0 releases: the companion app (Pocketdroid Link),
+Android 10–15 images, the macOS QEMU bundling decision, and the current Phase 6 work. For Android 10–15,
+make our own images like `jqssun/android-lineage-qemu` and the LineageOS libvirt-QEMU guide; the user noted
+a LineageOS 22 (Android 15) build exists on jqssun.
+- **Findings:** jqssun's main releases today build only LineageOS 24.0 and 23.2 (x86_64 + arm64only). Its old
+  `v2025.10.11` release has LineageOS 22.2 (Android 15) but only `virtio_arm64only` (no x86_64); the older
+  `jqssun/android-ci` lineage-22.2 release is also arm64only and includes GMS and Magisk, so it is not a
+  suitable source. The LineageOS wiki lists `virtio_x86_64` and `virtio_arm64only` targets and currently
+  supported branches 21.0 (Android 14) and 22.0/22.1/22.2 (Android 15); `device/virt/virtio-common` also has
+  branches for lineage-20 (Android 13), 21 (Android 14), 22.x (Android 15), 23.x and 24.0. No virtio branch
+  exists for lineage-17.1/18.1/19.1 (Android 10–12), so those need a backport/custom bring-up or another source.
+- **Build needs:** the LineageOS guide requires 32 GB RAM and 300 GB storage for `lineage-18.1`+, and 64 GB
+  RAM and 400 GB storage for `lineage-21`+; x86_64 targets need a CPU with SSE 4.2 (and AVX for LineageOS
+  22.1 and earlier). The DELL laptop has 15 GiB RAM and about 22 GiB free, so it cannot build these images.
+  Parent's PC GALLAGHER (checked 2026-12-20): Zorin OS 18.2, x86_64, Intel i7-7700T (4 cores/8 threads,
+  SSE 4.2 + AVX), 11 GiB RAM (7.6 GiB free), 2 GiB swap, 487 GiB free disk. The user asked to delete the VMs
+  and GogglesOS folders (2026-12-20); they are now gone. The RAM is far below 64 GB (and 32 GB). A low-RAM
+  build with a larger swap file and low parallelism may work for lineage-20/22, but it will be slow and may
+  fail; try only with user approval.
+- **LineageOS 20 low-RAM test plan (approved 2026-12-20):** build `lineage-20.0` for `virtio_x86_64` (`user`)
+  on GALLAGHER. Add a 24 GiB swap file `/home/user/swap-lineage20` (total swap 26 GiB with the existing
+  2 GiB), install the LineageOS build packages plus `libtinfo5`/`libncurses5` from Ubuntu 23.04 `.deb`
+  files, shallow-sync the source into `/home/user/android/lineage`, and build with `AB_OTA_UPDATER=false`,
+  `breakfast virtio_x86_64 user`, and `m -j2 otapackage`. No ccache, no arm64, and no jqssun 24.0 patches
+  in the first test. Disk budget: source up to 120 GiB, `out/` up to 150 GiB, swap 24 GiB; stop below 50 GiB
+  free. Run in `tmux` and log to `build.log`; save the output images and SHA-256, then test on DELL KVM.
+- **GitHub Actions (checked 2026-12-20):** standard GitHub-hosted runners cannot build these images: a private
+  repo gets 2 vCPU, 8 GB RAM and 14 GB SSD (a public repo gets 4 vCPU, 16 GB RAM and 14 GB SSD). jqssun's
+  workflow uses a `self-hosted` runner for its builds. GitHub-hosted larger runners have a 16-vCPU Linux size
+  with 64 GB RAM and 600 GB SSD ($0.042/min, about $2.52/hour), but they need a GitHub Team or Enterprise
+  Cloud organization and are billed even for public repos. User constraint (2026-12-20): no spending, so no
+  paid larger runners or paid cloud servers. Self-hosted runners are free on GitHub, so use only owned or
+  family hardware. All current hardware is weak; the parent's PC has 11 GiB RAM and 385 GiB free disk, so a
+  low-RAM test build is the only free option, with user approval.
+- **Plan:** build LineageOS 22.2 (Android 15) and 21 (Android 14) x86_64 + arm64only first from the LineageOS
+  guide and jqssun's GPL-3.0 build scripts/patches; then LineageOS 20 (Android 13). Research Android 10–12
+  (lineage-17.1/18.1/19.1) separately because there is no current virtio device branch. Pin every built image's
+  SHA-256 and exact size in the catalog, keep source/license/patch notes, test on DELL KVM and ROG WHPX, and
+  host the images for download (not inside the installer). Builds need a bigger Linux machine or cloud runner.
+- **Consequences:** 1.0 waits for the companion app, Android 10–15 images, macOS build/test and QEMU bundling
+  choice, GPU acceleration and the remaining Phase 6 work. Android 10–12 are not guaranteed until a working
+  bring-up path is found.
+
+## D-041 — Desktop tray, notifications and the small Link v1 protocol (2026-12-20)
+**User instruction.** Implement the tray and desktop notifications now, and tighten `docs/LINK_PROTOCOL.md`
+to a small v1 while the LineageOS 20 source sync runs on GALLAGHER.
+- **Tray and window:** a tray icon with **Show Pocketdroid** and **Quit Pocketdroid** actions. Closing the
+  main window hides it to the tray and sends a one-time "still running" notification instead of quitting.
+  Showing restores and focuses the window. There is no separate quit-on-close setting yet.
+- **Notifications:** **Android started** and **Android stopped** are sent when the GUI starts or stops an
+  instance. Notifications are best-effort: init or show errors are logged and do not stop the GUI.
+- **Implementation:** `gui/lib/desktop.dart` keeps the platform plugins behind `DesktopBackend`, so widget
+  and unit tests use a fake backend without native plugins. `NativeDesktopBackend` uses `tray_manager`
+  0.9.2, `window_manager` 0.7.2 and `flutter_local_notifications` 23.x, matching D-011.
+- **Link v1:** Android local socket through an adb forward (first drafted on loopback TCP, changed to
+  `localabstract:pocketdroid_link` after the live test; see D-042), per-instance 32-byte secret,
+  mutual HMAC-SHA256 authentication, JSON lines, and only `status`, `notifications.list` and
+  `apps.foreground`. Clipboard was removed in the fresh-eyes review (Android 10+ limits clipboard access
+  to the focused app or keyboard). See D-042 for the final v1 protocol and companion app.
+- **Tests:** `flutter analyze --no-pub` clean and `flutter test --no-pub` passed 33 tests with 3 skipped on
+  the DELL. Its Linux release build finished, and after the DELL came back online the release app started
+  on KDE Wayland and registered a tray item (`StatusNotifierWatcher`). A later real-GUI check on the DELL
+  (2026-12-20) passed close-to-tray hide (one-time notice), tray Show and Quit, and the start/stop
+  notification calls. A follow-up briefly turned KDE Do Not Disturb off: both start/stop popups showed on
+  screen; DND was turned back on and its original config restored (see `docs/STATUS.md`). Windows and
+  macOS were not tested.
+
+## D-042 — Link v1 final shape and the Pocketdroid Link companion app (2026-12-20)
+**Fresh-eyes review result.** The earlier Link v1 draft had clipboard operations and one-way authentication.
+The final v1 (`docs/LINK_PROTOCOL.md`) keeps only data that adb cannot read well:
+- **Transport and auth:** Android abstract local socket `pocketdroid_link` (`LocalServerSocket`) reached
+  with `adb forward tcp:0 localabstract:pocketdroid_link`. The first draft used TCP on `127.0.0.1:47321`,
+  but the live test showed that Android refuses `ServerSocket` without the `INTERNET` permission, even
+  for loopback; the local socket keeps the companion app free of the `INTERNET` permission and has no
+  network listener. A per-instance 32-byte secret lives in `instance.toml` and in the app's scoped file
+  `/sdcard/Android/data/org.pocketdroid.link/files/link_secret`. The host pushes the file from a 0600
+  host temp file to `link_secret.new`, sets 0644 on the device, then renames it to `link_secret` (a
+  failed chmod or rename stops the install with a plain error). The live test showed that shared storage
+  shows the file as owned by `shell`, so mode 0600 blocked the app from reading it. The connection uses
+  mutual HMAC-SHA256:
+  the app sends a random 32-byte nonce, the host signs `host:` + nonce, the app verifies and signs
+  `app:` + nonce, and the host verifies. Both sides compare in constant time. The secret is never sent on
+  the socket.
+- **Operations:** `status`, `notifications.list` (limit 1..100, active only, newest first) and
+  `apps.foreground` (last `ACTIVITY_RESUMED` in 10 minutes). Dismiss, launch, file transfer, streaming,
+  clipboard and per-app windows are not in v1.
+- **Errors:** `bad_request`, `unsupported`, `no_permission` and `auth`. A malformed request returns
+  `bad_request`; when no valid request id is available, the response `id` is `null`. Three malformed lines
+  close the connection. A timeout is 5 seconds on the host.
+- **Companion app (`companion/`):** Kotlin, package `org.pocketdroid.link`, version 1.0.0, min Android 10
+  (API 29), target 35. No `INTERNET` permission, no telemetry, no stored history, no root. `LinkService` is a
+  foreground service that opens the local socket only after a valid secret file exists; it reads the
+  secret on each connection and closes idle connections after 15 seconds. `LinkNotificationListener`
+  reads active notifications only. `MainActivity`
+  shows the Notification access and Usage access states and opens the Android settings pages. Secret format
+  is 64 lowercase hex characters on both sides.
+- **Host (`crates/pocketdroid-link-protocol`, CLI `pocketdroid link`):** `install` installs the APK, writes
+  the secret through a 0600 temporary file with `adb push` to `link_secret.new`, chmods 0644 and renames
+  it to `link_secret` (never on a shell command line), saves `link_secret` and starts the app. If
+  authentication fails, `status`/`notifications`/`foreground` rotate the secret, restart the app and retry
+  once. Transient local connection errors (for example right after `install` while the app starts) are
+  retried for up to 2.5 seconds before the CLI reports `link_unavailable`. `notifications` maps a missing listener permission to
+  `link_no_permission` with a clear fix step.
+- **Builds:** Kotlin APKs built on the DELL (`~/tmp/pd-link/`, debug and unsigned release); host unit tests
+  cover HMAC fixed vectors, framing limits, handshake, typed results, remote errors, bad MAC and timeouts.
+
+## D-043 — Per-app windows use scrcpy virtual displays from the host (2026-12-20)
+**Goal.** Open one Android app in its own desktop window next to the main VM window.
+- **Decision:** run the host's `scrcpy` (3 or newer, found through `POCKETDROID_SCRCPY`, next to
+  `pocketdroid` or on `PATH`) with `-s <serial> --no-audio --window-title=<package> on <name>`. On Android 13+
+  (SDK 33+) it adds `--new-display=WxH/DPI --start-app=<package> --no-vd-system-decorations`, so scrcpy
+  creates a virtual display at the instance's screen size and starts the app there. On older Android it
+  launches the app with `monkey` and scrcpy mirrors the main display (Android 12 and older have no virtual
+  display support). The scrcpy process is detached: closing the window does not stop the VM.
+- **Why scrcpy and not Link:** scrcpy owns the display, input and video path; Link v1 stays a small data
+  protocol and does not stream video or inject input.
+- **UI/CLI:** `pocketdroid app-window <instance> <package>` and an **Open in window** button per app on the
+  GUI Apps page. Errors are plain (`scrcpy_missing`, `invalid_package`, `adb_error`).
+- **Checks:** unit tests in `crates/pocketdroid-core/src/scrcpy.rs` cover argument building, validation,
+  scrcpy discovery and detached spawn wiring; live check on the DELL is recorded in `docs/STATUS.md`.

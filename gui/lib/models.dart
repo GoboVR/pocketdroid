@@ -337,6 +337,61 @@ class InstalledApp {
   }
 }
 
+class LinkStatus {
+  const LinkStatus({
+    required this.protocol,
+    required this.app,
+    required this.android,
+    required this.sdk,
+    required this.notificationAccess,
+    required this.usageAccess,
+  });
+
+  final int protocol;
+  final String app;
+  final String android;
+  final int sdk;
+  final bool notificationAccess;
+  final bool usageAccess;
+
+  factory LinkStatus.fromJson(Map<String, dynamic> json) {
+    return LinkStatus(
+      protocol: (json['protocol'] as num?)?.toInt() ?? 0,
+      app: json['app'] as String? ?? '',
+      android: json['android'] as String? ?? '',
+      sdk: (json['sdk'] as num?)?.toInt() ?? 0,
+      notificationAccess: json['notificationAccess'] as bool? ?? false,
+      usageAccess: json['usageAccess'] as bool? ?? false,
+    );
+  }
+}
+
+class LinkNotification {
+  const LinkNotification({
+    required this.key,
+    required this.package,
+    required this.title,
+    required this.text,
+    required this.postedAt,
+  });
+
+  final String key;
+  final String package;
+  final String title;
+  final String text;
+  final int postedAt;
+
+  factory LinkNotification.fromJson(Map<String, dynamic> json) {
+    return LinkNotification(
+      key: json['key'] as String? ?? '',
+      package: json['package'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      text: json['text'] as String? ?? '',
+      postedAt: (json['postedAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class AddonInfo {
   const AddonInfo({
     required this.id,

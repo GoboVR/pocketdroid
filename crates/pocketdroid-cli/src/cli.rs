@@ -157,6 +157,13 @@ pub enum Cmd {
         package: String,
     },
 
+    /// Open an installed app in its own scrcpy window on this PC
+    AppWindow {
+        instance: String,
+        /// App package name, for example org.fdroid.fdroid
+        package: String,
+    },
+
     /// Uninstall an app from a running Android instance
     Uninstall {
         instance: String,
@@ -201,6 +208,21 @@ pub enum Cmd {
         instance: String,
         #[arg(last = true, trailing_var_arg = true)]
         args: Vec<String>,
+    },
+
+    /// Control Pocketdroid Link on a running Android instance
+    Link {
+        /// Instance name (or id)
+        instance: String,
+        /// Action: install, start, status, notifications or foreground
+        #[arg(default_value = "status")]
+        action: String,
+        /// Maximum number of notifications to list (1-100)
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Path to the Pocketdroid Link APK for install
+        #[arg(long)]
+        apk: Option<PathBuf>,
     },
 
     /// Check this PC and explain what is missing in plain words
