@@ -1,7 +1,8 @@
 # Pocketdroid
 
 ![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)
-![Platform: Windows 11 / Linux / macOS (experimental)](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux%20%7C%20macOS%20(experimental)-555)
+![Platform: Windows 11 / Linux](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux-555)
+![macOS: help wanted](https://img.shields.io/badge/macOS-help%20wanted-lightgrey)
 ![Language: Rust + Flutter](https://img.shields.io/badge/language-Rust%20%2B%20Flutter-orange)
 ![AI-assisted](https://img.shields.io/badge/AI--assisted-Codebuff-blue)
 ![Last commit](https://img.shields.io/github/last-commit/GoboVR/pocketdroid)
@@ -18,19 +19,19 @@ Pocketdroid is a free, open-source (GPL-3.0), ad-free, no-telemetry, cross-platf
 [LineageOS](https://lineageos.org/) Android virtual machines. It is built to be simple enough to install from a
 link and use without a terminal.
 
-> **Status: Phases 1–4 (Rust core, CLI, QEMU backend on Windows/Linux, automatic pre-setup, Flutter desktop
-> GUI, one-click installers, QEMU setup, reusable ready image) are done. GitHub release `v0.1.0` is published
-> (2026-12-19) with the Linux and Windows installers.**
-> Screen shapes (desktop/phone/tablet) and a phone/tablet frame window are built and tested in the working
-> tree (2026-12-19, Phase 5); they are not in `v0.1.0` yet. Old Android images (4.4–9.0 with legacy BIOS +
-> ISO boot, CM-x86 14.1, and experimental 1.6–4.3) are also built in the working tree from 2026-12-19; the
-> automatic installer is tested on every catalog entry (Android-x86 1.6–9.0 and CM-x86 14.1) on Linux
-> (KVM). Tested on Linux (KVM) and
-> on a Windows 11 handheld (WHPX). The macOS GUI build is not tested yet. Apps, add-ons, tray and
-> notifications, per-app windows and the Pocketdroid Link companion app are in the working tree; the Link
-> release APK is signed (D-044). Version `1.0.0` release preparation is in the working tree; release 1.0 is
-> not published yet (D-045). Android 10–15 images are planned before 1.0 (D-040). See
-> [docs/STATUS.md](docs/STATUS.md) for what works now.
+## Status
+
+GitHub release `v0.1.0` (2026-12-19) is published with the Linux and Windows installers. It covers Phases 1–4:
+the Rust core and CLI, the QEMU backend on Windows/Linux, automatic pre-setup, the Flutter desktop GUI,
+one-click installers, QEMU setup and reusable ready images.
+
+The working tree adds Phase 5 and later work: screen shapes and the phone/tablet frame window, old Android
+images (4.4–9.0 with legacy BIOS + ISO boot, CM-x86 14.1 and experimental 1.6–4.3), apps and add-ons, tray
+and notifications, per-app windows, Bliss OS 14–16, and the signed Pocketdroid Link companion app (D-044).
+Automatic install is tested on every catalog entry on Linux (KVM), and the app also runs on a Windows 11
+handheld (WHPX). Version `1.0.0` release preparation is committed locally; release 1.0 is not published yet
+(D-045). macOS is not supported and no macOS build is planned (D-047). Android 10 and 14–15 have no working
+image yet; we are looking for images (D-047). See [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## Install
 
@@ -57,8 +58,8 @@ QEMU or the UEFI firmware is missing it asks on the terminal before running your
 (never silently, and it skips safely without a terminal). Options: `--from <file-or-url>`, `--no-qemu`,
 `--uninstall`, `--purge`, `--prefix <dir>`.
 
-**QEMU later or by hand:** run `pocketdroid install-qemu` (add `--dry-run` to see the command). It picks the
-right command for this PC: winget on Windows, Homebrew on macOS, or the Linux package manager (pacman, apt,
+**QEMU later or by hand:** Pocketdroid does not bundle QEMU (D-047). Run `pocketdroid install-qemu` (add
+`--dry-run` to see the command). It picks the right command for this PC: winget on Windows, Homebrew on macOS, or the Linux package manager (pacman, apt,
 dnf or zypper) with sudo or pkexec. `pocketdroid doctor` checks the PC and points to it when QEMU is missing or
 incomplete.
 
@@ -121,6 +122,7 @@ another automatic setup. A different image or setting misses the cache and runs 
 (D-032 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 ### Bliss OS and old Android images (4.4–9.0, experimental 1.6–4.3)
+
 Older Android versions use ISO images with legacy BIOS boot. **Bliss OS** 16.9.7 (Android 13), 15.9.2
 (Android 12L) and 14.10.3 (Android 11) are prebuilt FOSS Generic x86_64 ISOs from SourceForge:
 `pocketdroid create "<name>" --version bliss-16` (or `bliss-15`, `bliss-14`) downloads the ISO once with
@@ -141,10 +143,11 @@ does not match (for example on another QEMU or Windows), start the instance in a
 **Installation** in the BlissOS or Android-x86 boot menu and install it by hand. Old images have no automatic
 welcome-screen setup: finish the first screens once in the window and turn on USB debugging by hand. The
 **Experimental** entries (Android 1.6–4.3) may not boot or run modern apps. CM-x86 13.0 is not listed (only
-SHA-1 is published). Android 10 and 14–15 have no prebuilt image yet and will be built from LineageOS QEMU
-sources before 1.0 (D-040). Not in `v0.1.0`.
+SHA-1 is published). Android 10 and 14–15 have no working image yet. We are looking for images for them:
+if you have one that works in QEMU, contact `GoboWasTaken` on Discord (D-047). Not in `v0.1.0`.
 
 ### Windows notes
+
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
   command to turn it on (run it as administrator, then restart Windows). Without it the VM runs very slowly.
 - The first time adb starts in your desktop session, **Windows Firewall** may ask whether `adb.exe` may use
@@ -164,6 +167,7 @@ The Flutter desktop app lives in `gui/`. It uses the same `pocketdroid` CLI thro
 the `pocketdroid` binary next to the app or set `POCKETDROID_CLI`.
 
 The GUI shell:
+
 - Lists Android instances and creates one with a wizard (name, LineageOS version, language, dark/light look,
   time zone, screen shape, automatic setup). Simple mode hides CPU, RAM, storage, architecture and GPU
   choices.
@@ -191,25 +195,24 @@ The create wizard, background start, window start, Pause/Resume, Rename/Copy/Del
 were tested in the Windows release on the ROG. Window start, Pause/Resume, Rename/Copy/Delete, Check PC and
 Settings were also clicked through in the Linux release on the DELL (2026-12-19). Window mode on Windows
 uses QEMU's GTK display because an SDL window can freeze the VM when another window covers it; after that
-fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18). See `docs/STATUS.md`.
+fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18).
 
 Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
 to the LineageOS welcome screen. Phase 5 added the screen shape selector and the framed device viewer; the
 live VNC frame (720×1560) and phone automatic setup were verified on the DELL, and the Linux/Windows release
-builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. macOS
-(`flutter build macos`) is generated but not tested yet. Apps and Add-ons pages, the tray icon, desktop
-notifications, per-app windows and the Pocketdroid Link card are in the working tree (not in `v0.1.0`;
-see [docs/STATUS.md](docs/STATUS.md)). Old Android images (4.4–9.0, CM-x86 14.1 and
-experimental 1.6–4.0) are included in the working tree with the legacy BIOS + ISO path; automatic install
-was tested on Android-x86 4.4-r5 and 9.0-r2 on Linux, and the other old entries are catalog-only.
+builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. Apps and Add-ons
+pages, the tray icon, desktop notifications, per-app windows and the Pocketdroid Link card are in the working
+tree (not in `v0.1.0`). Old Android images (4.4–9.0, CM-x86 14.1 and experimental 1.6–4.0) are included in
+the working tree with the legacy BIOS + ISO path; automatic install was tested on Android-x86 4.4-r5 and
+9.0-r2 on Linux, and the other old entries are catalog-only. See [docs/STATUS.md](docs/STATUS.md).
 
 ## Plan in one minute
 
 - **Windows 11** (main target): Flutter GUI, QEMU virtual-machine backend, `.exe` installer.
 - **Linux** (second target): Flutter GUI, QEMU/KVM virtual-machine backend, installed by a one-line `.sh` script
   you run in a terminal.
-- **macOS**: Flutter GUI + QEMU virtual-machine backend, built by GitHub Actions, marked **experimental and
-  untested**.
+- **macOS** (not supported, help wanted): no macOS build is planned. The macOS folder and code are there; if
+  you have a Mac, you can work on macOS and send changes (D-047).
 
 Every action in the GUI is also available from the `pocketdroid` command line (`--json` for scripts).
 
