@@ -43,9 +43,9 @@ class HelpPage extends StatelessWidget {
               ),
               _HelpCard(
                 icon: Icons.history,
-                title: 'Old Android images (4.4-9.0 and experimental 1.6-4.3)',
+                title: 'Old Android images (Bliss OS 14-16, Android-x86 4.4-9.0, 1.6-4.3)',
                 body:
-                    'Old images use Android-x86 or CM-x86 ISO files with legacy BIOS boot and 800x600 graphics. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the Android-x86 boot menu. Old images have no automatic welcome screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. Experimental builds may not boot.',
+                    'Old images use Bliss OS, Android-x86 or CM-x86 ISO files with legacy BIOS boot. Android-x86 and CM-x86 use 800x600 graphics; Bliss OS uses a virtio GPU at 1280x800. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the BlissOS or Android-x86 boot menu. Old images have no automatic welcome screen setup: finish the first screens once in the window and turn on USB debugging by hand (Bliss OS 15 and 16 have adb ready after boot). Experimental builds may not boot.',
               ),
               _HelpCard(
                 icon: Icons.apps,

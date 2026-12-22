@@ -16,6 +16,9 @@
 /companion/build/
 /companion/local.properties
 /companion/**/build/
+/companion/keystore.properties
+/companion/**/*.jks
+/companion/**/*.keystore
 
 # Local artifacts
 /dist/

@@ -27,9 +27,10 @@ link and use without a terminal.
 > automatic installer is tested on every catalog entry (Android-x86 1.6–9.0 and CM-x86 14.1) on Linux
 > (KVM). Tested on Linux (KVM) and
 > on a Windows 11 handheld (WHPX). The macOS GUI build is not tested yet. Apps, add-ons, tray and
-> notifications, per-app windows and the Pocketdroid Link companion app are in the working tree;
-> Android 10–15 images are planned before 1.0 (D-040). See [docs/STATUS.md](docs/STATUS.md) for what
-> works now.
+> notifications, per-app windows and the Pocketdroid Link companion app are in the working tree; the Link
+> release APK is signed (D-044). Version `1.0.0` release preparation is in the working tree; release 1.0 is
+> not published yet (D-045). Android 10–15 images are planned before 1.0 (D-040). See
+> [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## Install
 
@@ -63,9 +64,11 @@ incomplete.
 
 **Release assets:** release `v0.1.0` has the default download names
 `pocketdroid-linux-x86_64.tar.gz` (+ `.sha256`), `pocketdroid-windows-x64.zip` (+ `.sha256`) and
-`Pocketdroid-Setup.exe`, so the links above work. Build new assets with
-`installers/linux/build-bundle.sh`, `installers/windows/build-bundle.ps1` and Inno Setup
-(`installers/windows/pocketdroid.iss`).
+`Pocketdroid-Setup.exe`, so the links above work. Release 1.0 assets use the same names and also bundle the
+signed Pocketdroid Link APK as `pocketdroid-link.apk` beside the CLI in the Linux archive, Windows ZIP and
+Setup.exe. Build new assets with `installers/linux/build-bundle.sh`, `installers/windows/build-bundle.ps1`
+and Inno Setup (`installers/windows/pocketdroid.iss`). Both bundle scripts need the signed Link APK
+(default `dist/pocketdroid-link-1.0.0-release.apk`, or `--link-apk` / `-LinkApk`).
 
 ## First run
 
@@ -117,20 +120,29 @@ theme, time zone and storage copy the ready image and are ready right away, with
 another automatic setup. A different image or setting misses the cache and runs the normal setup once
 (D-032 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
-### Old Android images (4.4–9.0, experimental 1.6–4.3)
-Older Android versions use Android-x86 or CM-x86 ISO images with legacy BIOS boot and 800×600 graphics.
-`pocketdroid create "<name>" --version android-x86-4.4` (or `android-x86-9.0`, etc.) downloads the ISO once
-with SHA-256 check, boots the installer without a window and installs Android to the instance disk. All
-catalog entries install automatically: Android-x86 1.6, 2.2, 3.2, 4.0, 4.3, 4.4, 5.1, 6.0, 7.1, 8.1, 9.0 and
+### Bliss OS and old Android images (4.4–9.0, experimental 1.6–4.3)
+Older Android versions use ISO images with legacy BIOS boot. **Bliss OS** 16.9.7 (Android 13), 15.9.2
+(Android 12L) and 14.10.3 (Android 11) are prebuilt FOSS Generic x86_64 ISOs from SourceForge:
+`pocketdroid create "<name>" --version bliss-16` (or `bliss-15`, `bliss-14`) downloads the ISO once with
+SHA-256 check, installs it to the instance disk with the automatic installer and boots Android. Bliss uses
+standard VGA for boot and the installer plus a virtio GPU at 1280×800 for Android; the frame viewer shows
+the Android screen. Bliss 15 and 16 have adb ready after boot; Bliss 14 boots to the lock screen and needs
+USB debugging turned on by hand. The Bliss images are archived builds without Google apps and get no
+updates.
+
+Android-x86 or CM-x86 ISO images use legacy BIOS boot and 800×600 graphics. `pocketdroid create "<name>"
+--version android-x86-4.4` (or `android-x86-9.0`, etc.) downloads the ISO once with SHA-256 check, boots the
+installer without a window and installs Android to the instance disk. All catalog entries install
+automatically: Bliss OS 14, 15, 16, Android-x86 1.6, 2.2, 3.2, 4.0, 4.3, 4.4, 5.1, 6.0, 7.1, 8.1, 9.0 and
 CM-x86 14.1 (tested on Linux KVM). After the automatic install, Pocketdroid keeps a **prebuilt image** of
 the installed disk in the local image cache (`cache/images/<version>/<arch>/prebuilt/`); new instances
 with the same version, architecture and storage copy it and skip the installer. If the automatic install
 does not match (for example on another QEMU or Windows), start the instance in a window, choose
-**Installation** in the Android-x86 boot menu and install it by hand. Old images have no automatic
-welcome-screen setup: finish the welcome screen once in the window and turn on USB debugging by hand. The
+**Installation** in the BlissOS or Android-x86 boot menu and install it by hand. Old images have no automatic
+welcome-screen setup: finish the first screens once in the window and turn on USB debugging by hand. The
 **Experimental** entries (Android 1.6–4.3) may not boot or run modern apps. CM-x86 13.0 is not listed (only
-SHA-1 is published). Android 10–15 images will be built from LineageOS QEMU sources before 1.0 (D-040).
-Not in `v0.1.0`.
+SHA-1 is published). Android 10 and 14–15 have no prebuilt image yet and will be built from LineageOS QEMU
+sources before 1.0 (D-040). Not in `v0.1.0`.
 
 ### Windows notes
 - Pocketdroid needs **Windows Hypervisor Platform** for good speed. If it is off, `pocketdroid doctor` shows the
@@ -138,8 +150,11 @@ Not in `v0.1.0`.
 - The first time adb starts in your desktop session, **Windows Firewall** may ask whether `adb.exe` may use
   the network. Pocketdroid only uses adb on 127.0.0.1. Click **Allow** or **Cancel**; if a command seems stuck
   while this prompt is open, answer the prompt first.
-- `--gpu hardware` is experimental: on some Windows GPU drivers (seen with AMD) it crashes QEMU. The default
-  `auto` (software graphics inside Android) works and is the recommended choice. See D-028.
+- `--gpu hardware` is experimental: on some Windows GPU drivers (seen with AMD) it crashes QEMU. On current
+  tests with LineageOS 24.0 the hardware display was not usable on the DELL (Intel) or the ROG (AMD) either.
+  The default `auto` (software graphics inside Android) works and is the recommended choice. Headless and
+  framed hardware starts use QEMU's `egl-headless` display when the QEMU build has it; otherwise they stop
+  with a plain error. See D-028.
 - On Windows, window mode uses QEMU's GTK window when the QEMU build has it. An SDL window can freeze the VM
   when another window covers it; without GTK, Pocketdroid falls back to SDL.
 

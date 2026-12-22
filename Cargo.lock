@@ -353,7 +353,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pocketdroid-backend-vm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "pocketdroid-core",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "pocketdroid-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "pocketdroid-backend-vm",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "pocketdroid-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "roxmltree",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "pocketdroid-link-protocol"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "hmac",

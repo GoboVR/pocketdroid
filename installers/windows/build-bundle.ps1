@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build the Windows release folder, ZIP and .sha256 file: CLI + Flutter GUI bundle together.
+# Build the Windows release folder, ZIP and .sha256 file: CLI + Flutter GUI bundle + signed Link APK together.
 #
 # Usage (from anywhere in the repo):
-#   powershell -ExecutionPolicy Bypass -File installers\windows\build-bundle.ps1 [-SkipCargo] [-GuiBundle DIR] [-OutDir DIR]
+#   powershell -ExecutionPolicy Bypass -File installers\windows\build-bundle.ps1 [-SkipCargo] [-GuiBundle DIR] [-LinkApk PATH] [-OutDir DIR]
 #
 # The GUI must be built first with `cd gui; flutter build windows --release`.
+# The signed Link APK is copied as pocketdroid-link.apk beside pocketdroid.exe.
+# Default Link APK: dist\pocketdroid-link-1.0.0-release.apk (or POCKETDROID_LINK_APK).
 param(
     [switch]$SkipCargo,
     [string]$GuiBundle = "",
+    [string]$LinkApk = "",
     [string]$OutDir = ""
 )
 
@@ -15,7 +18,18 @@ $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $GuiBundle) { $GuiBundle = Join-Path $Root "gui\build\windows\x64\runner\Release" }
 if (-not $OutDir) { $OutDir = Join-Path $Root "dist\windows" }
+if (-not $LinkApk) {
+    if ($env:POCKETDROID_LINK_APK) {
+        $LinkApk = $env:POCKETDROID_LINK_APK
+    } else {
+        $LinkApk = Join-Path $Root "dist\pocketdroid-link-1.0.0-release.apk"
+    }
+}
 $Name = "pocketdroid-windows-x64"
+
+if (-not (Test-Path -LiteralPath $LinkApk -PathType Leaf)) {
+    throw "Missing signed Link APK at $LinkApk. Build it with companion Gradle (see companion\README.md), or pass -LinkApk <path>."
+}
 
 if (-not $SkipCargo) {
     Write-Host "==> Building the pocketdroid CLI (release)"
@@ -41,6 +55,7 @@ try {
     New-Item -ItemType Directory -Path $App | Out-Null
     Copy-Item -Path (Join-Path $GuiBundle "*") -Destination $App -Recurse -Force
     Copy-Item -Path $Cli -Destination (Join-Path $App "pocketdroid.exe") -Force
+    Copy-Item -Path $LinkApk -Destination (Join-Path $App "pocketdroid-link.apk") -Force
     Copy-Item -Path (Join-Path $Root "LICENSE") -Destination $App -Force
     Copy-Item -Path (Join-Path $Root "README.md") -Destination $App -Force
 
@@ -56,6 +71,7 @@ try {
     $Hash = (Get-FileHash -Path $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -Path "$Zip.sha256" -Value "$Hash  $Name.zip" -Encoding ASCII
     Write-Host "==> Built $Zip"
+    Write-Host "==> Bundled signed Link APK as $Name\pocketdroid-link.apk"
     Write-Host "$Hash  $Name.zip"
 } finally {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

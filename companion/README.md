@@ -25,7 +25,32 @@ ANDROID_HOME=/path/to/Android/Sdk ./gradlew --no-daemon assembleRelease
 ```
 
 The APK is `app/build/outputs/apk/debug/app-debug.apk` (signed with the debug key, ready to
-install for testing). The release build is unsigned; sign it before distribution.
+install for testing).
+
+### Release signing
+
+The release build is signed automatically when `keystore.properties` exists in `companion/`.
+Keep the keystore and its passwords out of git and make a secure backup: Android refuses updates
+signed with a different key. The file has this form (relative `storeFile` is resolved from
+`companion/`):
+
+```
+storeFile=link-release.jks
+storePassword=<password>
+keyAlias=pocketdroid-link
+keyPassword=<same password>
+```
+
+The Pocketdroid release key is stored on jarvis at `~/.config/pocketdroid/link-release.jks`
+with its properties in `~/.config/pocketdroid/keystore.properties` (mode 0600). Copy both into
+`companion/` for a signed build; `.gitignore` excludes them. Build with
+`./gradlew --no-daemon assembleRelease`; the signed APK is
+`app/build/outputs/apk/release/app-release.apk`. Verify it with
+`apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`.
+Without `keystore.properties`, the release build is unsigned. The current signed build is saved at
+`dist/pocketdroid-link-1.0.0-release.apk` (SHA-256 `bba37261…45352`, gitignored). The Linux and Windows
+bundle scripts copy it into the app folder as `pocketdroid-link.apk` beside the CLI; `link install` finds
+that file automatically.
 
 ## Install for a test
 

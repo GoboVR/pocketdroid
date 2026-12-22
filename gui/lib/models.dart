@@ -203,6 +203,16 @@ class InstanceInfo {
 
   bool get isLegacyIso => media == 'iso';
 
+  /// Bliss OS images (Android 11-13) use the legacy BIOS installer too.
+  bool get isBliss => version.startsWith('bliss-');
+
+  /// Boot menu name shown in manual-install help text.
+  String get bootMenuName => isBliss ? 'BlissOS' : 'Android-x86';
+
+  /// Screen text on the instance card for legacy ISO images.
+  String get legacyScreenText =>
+      isBliss ? 'Bliss OS $width×$height' : 'Old image 800×600';
+
   /// The 4.4 and 5.1 Android-x86 ISOs are 32-bit x86 images even though QEMU x86_64 runs them.
   String get archName {
     if (version == 'android-x86-4.4' || version == 'android-x86-5.1') {
@@ -214,6 +224,9 @@ class InstanceInfo {
   String get versionName {
     if (version.startsWith('lineage-')) {
       return 'LineageOS ${version.substring('lineage-'.length)}';
+    }
+    if (version.startsWith('bliss-')) {
+      return 'Bliss OS ${version.substring('bliss-'.length)}';
     }
     if (version.startsWith('android-x86-')) {
       return 'Android-x86 ${version.substring('android-x86-'.length)}';

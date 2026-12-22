@@ -1,11 +1,11 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; Inno Setup script for the unsigned Windows installer (D-021).
-; Build the app folder first with: installers\windows\build-bundle.ps1
+; Build the app folder first with: installers\windows\build-bundle.ps1 (includes pocketdroid-link.apk)
 ; Then compile with Inno Setup 6: ISCC.exe installers\windows\pocketdroid.iss
 ; Output: dist\windows\Pocketdroid-Setup.exe
 
 #define MyAppName "Pocketdroid"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "GoboVR"
 #define MyAppURL "https://github.com/GoboVR/pocketdroid"
 #define MyAppExeName "pocketdroid_gui.exe"

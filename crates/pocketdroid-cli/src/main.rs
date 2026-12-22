@@ -227,7 +227,12 @@ fn run(cli: Cli) -> Result<()> {
                     if no_setup {
                         println!("Installation was skipped. Run `pocketdroid setup \"{}\"` to install it automatically, or start it in a window and use the Installation menu.", cfg.name);
                     } else if !setup_done {
-                        println!("Automatic installation did not finish. Start it in a window and use the Android-x86 Installation menu.");
+                        let menu = if cfg.version_id.starts_with("bliss-") {
+                            "BlissOS"
+                        } else {
+                            "Android-x86"
+                        };
+                        println!("Automatic installation did not finish. Start it in a window and use the {menu} Installation menu.");
                     }
                 } else if no_setup {
                     println!("Automatic setup was skipped. Finish the Android welcome screen once in the window, then turn on USB debugging.");
@@ -540,13 +545,21 @@ fn cmd_start(
         println!("The Android window will open. First boot can take a few minutes.");
     }
     if cfg.media == "iso" {
+        let bliss = cfg.version_id.starts_with("bliss-");
         if !cfg.pre_setup_done {
-            println!("This old Android image opens the Android-x86 Installation menu in the window.");
+            let menu = if bliss { "BlissOS" } else { "Android-x86" };
+            println!("This old Android image opens the {menu} Installation menu in the window.");
             println!("Choose Installation to install it to the virtual disk, or run `pocketdroid setup \"{}\"`.", cfg.name);
         }
-        println!("Old Android image: finish the Android welcome screen once in the window.");
-        println!("For adb, turn on USB debugging: Settings > About phone > tap Build number 7 times,");
-        println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
+        if bliss {
+            println!("Bliss OS: choose a home app (or finish the first screens) once in the window.");
+            println!("Bliss OS 15 and 16 have adb ready after boot. On Bliss OS 14, turn on USB debugging:");
+            println!("Settings > System > Developer options > USB debugging, and tap Allow.");
+        } else {
+            println!("Old Android image: finish the Android welcome screen once in the window.");
+            println!("For adb, turn on USB debugging: Settings > About phone > tap Build number 7 times,");
+            println!("then Settings > System > Developer options > USB debugging, and tap Allow.");
+        }
     } else if cfg.pre_setup_done {
         println!("Android is already set up. adb works after Android finishes booting.");
     } else {
@@ -656,7 +669,12 @@ fn cmd_status(backend: &VmBackend, instance: Option<&str>, json: bool) -> Result
             println!("Language:  {}", cfg.language);
             println!("Theme:     {}", cfg.theme);
             println!("Time zone: {}", cfg.timezone);
-            if cfg.media == "iso" {
+            if cfg.media == "iso" && cfg.version_id.starts_with("bliss-") {
+                println!(
+                    "Screen:    {}x{} at {} dpi (virtio GPU)",
+                    cfg.width, cfg.height, cfg.dpi
+                );
+            } else if cfg.media == "iso" {
                 println!("Screen:    old image default (800x600 VGA)");
             } else {
                 println!(

@@ -311,10 +311,15 @@ impl VmBackend {
                 cfg.updated_at = now_unix();
                 let _ = save_instance(&self.store, cfg);
                 let _ = self.reset_legacy_disk(cfg);
+                let menu = if cfg.version_id.starts_with("bliss-") {
+                    "BlissOS"
+                } else {
+                    "Android-x86"
+                };
                 Ok(SetupOutcome {
                     done: false,
                     message: format!(
-                        "Pocketdroid could not install \"{}\" automatically. Start it in a window: the Android-x86 boot menu opens. Choose Installation and install it to the virtual disk, then finish the welcome screen.",
+                        "Pocketdroid could not install \"{}\" automatically. Start it in a window: the {menu} boot menu opens. Choose Installation and install it to the virtual disk, then finish the first screens.",
                         cfg.name
                     ),
                 })
@@ -1357,7 +1362,22 @@ impl VmBackend {
         let marker = id.to_string();
         // Windows: SDL windows can wedge QEMU when another window covers them (D-030).
         let gtk_window = !headless && cfg!(target_os = "windows") && qemu::qemu_lists(&qemu_bin, "-display", "gtk");
+        let gpu = GpuMode::parse(&cfg.gpu_mode);
+        // Hardware GPU in headless or framed mode needs an OpenGL display without a window.
+        let needs_egl_headless = !legacy && gpu == GpuMode::Hardware && (headless || framed);
+        let egl_headless =
+            needs_egl_headless && qemu::qemu_lists(&qemu_bin, "-display", "egl-headless");
+        if needs_egl_headless && !egl_headless {
+            return Err(PdError::new(
+                "gpu_unavailable",
+                "GPU hardware mode needs QEMU's egl-headless display, which this QEMU does not have.",
+            )
+            .with_details("started with --gpu hardware in headless or framed mode")
+            .with_fix("Use the default software GPU mode, or install a QEMU build with the egl-headless module."));
+        }
         let boot_cd = legacy && (force_cd || !self.legacy_installed(id));
+        // Bliss OS needs a virtio GPU beside `-vga std` (D-046).
+        let bliss_video = asset.family == "Bliss OS";
         let spec = LaunchSpec {
             qemu_bin: qemu_bin.clone(),
             marker: marker.clone(),
@@ -1376,7 +1396,8 @@ impl VmBackend {
             width: disp_w,
             height: disp_h,
             vnc_display,
-            gpu: GpuMode::parse(&cfg.gpu_mode),
+            gpu,
+            egl_headless,
             gtk_window,
             serial_log,
             pid_file: pid_file.clone(),
@@ -1384,6 +1405,7 @@ impl VmBackend {
             legacy_bios: legacy,
             iso: if legacy { Some(self.iso_path(asset)) } else { None },
             boot_cd,
+            bliss_video,
         };
         let args = qemu::build_args(&spec);
 

@@ -14,7 +14,7 @@ import 'package:pocketdroid_gui/prefs.dart';
 class FakeService implements PocketdroidService {
   FakeService() {
     infoValue = const PocketdroidInfo(
-      version: '0.1.0',
+      version: '1.0.0',
       dataDir: '/data/pocketdroid',
       configDir: '/data/pocketdroid',
       instancesDir: '/data/pocketdroid/instances',

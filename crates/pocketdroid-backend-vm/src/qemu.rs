@@ -43,6 +43,8 @@ pub struct LaunchSpec {
     /// VNC display number for framed mode (`port = 5900 + number`); `None` for normal starts.
     pub vnc_display: Option<u16>,
     pub gpu: GpuMode,
+    /// This QEMU build has the `egl-headless` display (needed for headless/framed hardware GPU).
+    pub egl_headless: bool,
     /// Use QEMU's GTK window instead of SDL (needed on Windows; see D-030).
     pub gtk_window: bool,
     pub serial_log: PathBuf,
@@ -54,10 +56,17 @@ pub struct LaunchSpec {
     pub iso: Option<PathBuf>,
     /// Legacy install: boot from the CD first. Normal legacy boot uses the disk first.
     pub boot_cd: bool,
+    /// Bliss OS images need a virtio GPU beside `-vga std` for Android graphics (D-046).
+    pub bliss_video: bool,
 }
 
 /// What GPU device and display backend the spec will use.
-pub fn gpu_choice(gpu: GpuMode, headless: bool, gtk_window: bool) -> (&'static str, Vec<String>) {
+pub fn gpu_choice(
+    gpu: GpuMode,
+    headless: bool,
+    gtk_window: bool,
+    egl_headless: bool,
+) -> (&'static str, Vec<String>) {
     // Phase 1: Auto behaves like Software (2D virtio-gpu, software rendering inside Android).
     let hardware = matches!(gpu, GpuMode::Hardware);
     let device = if hardware {
@@ -67,7 +76,17 @@ pub fn gpu_choice(gpu: GpuMode, headless: bool, gtk_window: bool) -> (&'static s
     };
     // On Windows an SDL window that opens behind another window wedges QEMU's main loop
     // under WHPX (D-030). GTK does not have this problem.
-    let display = if headless {
+    // `virtio-gpu-gl-pci` needs an OpenGL-capable display. Headless and framed (VNC)
+    // starts have no window, so they use QEMU's `egl-headless` display when available
+    // (D-028). Without it, `backend.rs` stops with a clear error before QEMU starts.
+    let display = if hardware && headless {
+        let backend = if egl_headless {
+            "egl-headless,gl=on"
+        } else {
+            "none"
+        };
+        vec!["-display".into(), backend.into()]
+    } else if headless {
         vec!["-display".into(), "none".into()]
     } else if hardware {
         vec!["-display".into(), "sdl,gl=on".into()]
@@ -152,7 +171,8 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
 
     // GPU + display. The GPU tells Android the screen shape before it boots.
     let vnc = s.vnc_display.is_some();
-    let (gpu_device, display_args) = gpu_choice(s.gpu, s.headless || vnc, s.gtk_window);
+    let (gpu_device, display_args) =
+        gpu_choice(s.gpu, s.headless || vnc, s.gtk_window, s.egl_headless);
     a.extend(vec![
         "-device".to_string(),
         format!("{gpu_device},xres={},yres={}", s.width, s.height),
@@ -244,6 +264,14 @@ fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
 
     // Standard VGA gives 800x600 in these old images. No virtio GPU, no OVMF.
     push_all(&mut a, &["-vga", "std"]);
+    // Bliss OS needs a virtio GPU for Android graphics: with only `-vga std` Android does not
+    // finish booting. The VGA device stays for SeaBIOS, GRUB and the installer (D-046).
+    if s.bliss_video {
+        a.extend(vec![
+            "-device".to_string(),
+            format!("virtio-gpu-pci,id=gpu0,xres={},yres={}", s.width, s.height),
+        ]);
+    }
     let vnc = s.vnc_display.is_some();
     if s.headless || vnc {
         push_all(&mut a, &["-display", "none"]);
@@ -253,7 +281,14 @@ fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
         push_all(&mut a, &["-display", "sdl,gl=off"]);
     }
     if let Some(d) = s.vnc_display {
-        a.extend(vec!["-vnc".to_string(), format!("127.0.0.1:{d}")]);
+        // Bliss has two GPUs; link the VNC screen to the virtio GPU so the frame viewer shows
+        // Android, not the std VGA text console (D-046).
+        let vnc = if s.bliss_video {
+            format!("127.0.0.1:{d},display=gpu0")
+        } else {
+            format!("127.0.0.1:{d}")
+        };
+        a.extend(vec!["-vnc".to_string(), vnc]);
     }
 
     a.extend(vec![
@@ -540,6 +575,7 @@ mod tests {
             height: 800,
             vnc_display: None,
             gpu: GpuMode::Auto,
+            egl_headless: false,
             gtk_window: false,
             serial_log: PathBuf::from("/data/logs/abc-serial.log"),
             pid_file: PathBuf::from("/data/instances/abc/qemu.pid"),
@@ -547,6 +583,7 @@ mod tests {
             legacy_bios: false,
             iso: None,
             boot_cd: false,
+            bliss_video: false,
         }
     }
 
@@ -619,6 +656,32 @@ mod tests {
     }
 
     #[test]
+    fn hardware_headless_uses_egl_headless_when_available() {
+        let mut s = sample_spec();
+        s.headless = true;
+        s.gpu = GpuMode::Hardware;
+        s.egl_headless = true;
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-gl-pci"));
+        assert!(line.contains("-display egl-headless,gl=on"));
+        assert!(!line.contains("-display none"));
+    }
+
+    #[test]
+    fn hardware_framed_uses_egl_headless_with_local_vnc() {
+        let mut s = sample_spec();
+        s.headless = true;
+        s.vnc_display = Some(97);
+        s.gpu = GpuMode::Hardware;
+        s.egl_headless = true;
+        let line = build_args(&s).join(" ");
+        assert!(line.contains("-device virtio-gpu-gl-pci"));
+        assert!(line.contains("-display egl-headless,gl=on"));
+        assert!(line.contains("-vnc 127.0.0.1:97"));
+        assert!(!line.contains("-display none"));
+    }
+
+    #[test]
     fn legacy_bios_uses_pc_ide_vga_and_cdrom() {
         let mut s = sample_spec();
         s.legacy_bios = true;
@@ -640,6 +703,30 @@ mod tests {
         assert!(line.contains("hostfwd=tcp:127.0.0.1:15555-:5555"));
         s.boot_cd = false;
         assert!(build_args(&s).join(" ").contains("-boot order=c"));
+    }
+
+    #[test]
+    fn legacy_bliss_adds_virtio_gpu_beside_vga() {
+        let mut s = sample_spec();
+        s.legacy_bios = true;
+        s.bliss_video = true;
+        s.width = 1280;
+        s.height = 800;
+        s.vnc_display = Some(55);
+        let args = build_args(&s);
+        let line = args.join(" ");
+        assert!(line.contains("-machine pc"));
+        assert!(line.contains("-vga std"));
+        assert!(line.contains("-device virtio-gpu-pci,id=gpu0,xres=1280,yres=800"));
+        assert!(line.contains("-vnc 127.0.0.1:55,display=gpu0"));
+        assert!(!line.contains("pflash"));
+        assert!(!line.contains("OVMF"));
+        // Old Android-x86 images keep the single std VGA screen in VNC.
+        s.bliss_video = false;
+        let old = build_args(&s).join(" ");
+        assert!(old.contains("-vnc 127.0.0.1:55"));
+        assert!(!old.contains("display=gpu0"));
+        assert!(!old.contains("virtio-gpu"));
     }
 
     #[test]

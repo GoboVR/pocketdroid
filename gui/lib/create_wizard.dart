@@ -804,7 +804,7 @@ class _ResultViewState extends State<_ResultView> {
       if (setup == null) {
         title = '"$name" was created.';
         message =
-            'Automatic install was skipped. Start it in a window and choose Installation in the Android-x86 boot menu. Then finish the Android welcome screen once.';
+            'Automatic install was skipped. Start it in a window and choose Installation in the ${result.instance.bootMenuName} boot menu. Then finish the Android first screens once.';
         icon = Icons.info_outline;
         iconColor = scheme.primary;
       } else if (setup.done) {

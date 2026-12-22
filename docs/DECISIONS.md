@@ -295,8 +295,35 @@ desktop screenshot).
   and mark it experimental in the README. Do not try to detect or catch the crash after start; instead tell
   users to use the default unless they want to try it.
 - **Later options:** QEMU with ANGLE/EGL or a different Windows display backend (GTK is now used for
-  software window mode, D-030; egl-headless is still open), or bundling software OpenGL (Mesa llvmpipe) with
-  QEMU. Needs testing on Intel and NVIDIA too. GPU acceleration is not required for the VM to work.
+  software window mode, D-030), or bundling software OpenGL (Mesa llvmpipe) with QEMU. Needs testing on
+  Intel and NVIDIA too. GPU acceleration is not required for the VM to work.
+
+**Re-test and fixes (2026-12-20, after Phase 6, QEMU 11.1 on both PCs, LineageOS 24.0 x86_64 image):**
+- **ROG (AMD Radeon, QEMU 11.1.0, WHPX):** `virtio-gpu-gl-pci` + `sdl,gl=on` still crashes during boot
+  (exit after 28 s); `gtk,gl=on` also crashes (exit after 19 s). `sdl,gl=es` (ANGLE/GLES) fails at start
+  with `qemu_gl_create_compile_shader: compile vertex error` (tested with `virtio-gpu-gl-pci` and
+  `virtio-vga-gl`); QEMU's GTK display does not support `gl=es` and crashes like `gl=on`. QEMU 11.1 keeps
+  only the last `-display` option, so adding a second GL display did not create a window. `egl-headless,gl=on`
+  does not crash: QEMU stays alive and Android reaches `sys.boot_completed=1` in about 130-143 s, but the
+  VNC frame is black and QMP `screendump` returns `no surface`; QEMU logs repeated
+  `virtio_gpu_virgl_process_cmd: ctrl 0x103, error 0x1203`.
+- **DELL (Intel HD 520, Mesa 26.3.2, QEMU 11.1.4, KVM, qemu-base plus extracted virtio-gpu-gl/ui-sdl modules):**
+  `virtio-gpu-gl-pci` + `sdl,gl=on` stays alive and Android reaches `sys.boot_completed=1` in 53 s, but the
+  QEMU window shows `Display output is not active.` (the placeholder screen) and no usable Android UI; QMP
+  `screendump` returns `no surface`. QEMU logs `vrend_renderer_transfer_internal: context error reported 7
+  "android.display" IOV data size exceeds resource capacity`; guest serial shows RenderThread `udmabuf`
+  denials and `llvmpipe` helper processes. This QEMU has no `egl-headless` display module. Software mode
+  (`virtio-gpu-pci`, `-display none`) shows the kernel console in QMP normally.
+- **Code fix:** hardware mode in headless or framed mode used `-display none`, which QEMU rejects with
+  `The display backend does not have OpenGL support enabled`. `gpu_choice` now uses
+  `-display egl-headless,gl=on` when the QEMU build has `egl-headless` (`qemu -display help`), and
+  `backend.rs` probes QEMU only for hardware headless/framed and stops with error `gpu_unavailable` and a
+  plain fix when the module is missing. Windowed hardware mode keeps `sdl,gl=on`. Backend-vm tests: 29
+  passed (repeated after the fresh-eyes review).
+- **Decision:** keep `auto` = software rendering; hardware GPU remains an opt-in experiment, not a 1.0
+  blocker. The current QEMU/virglrenderer + image combination does not give a usable hardware display on
+  either test PC yet. Do not bundle Mesa llvmpipe for this; revisit with a newer QEMU/virglrenderer or an
+  ANGLE window backend.
 
 ## D-029 — Flutter GUI uses the `pocketdroid --json` CLI adapter for now (FRB deferred)
 **2026-12-17 (Phase 3).** The initial Flutter GUI (`gui/`) calls the `pocketdroid` CLI with global `--json`
@@ -705,3 +732,69 @@ The final v1 (`docs/LINK_PROTOCOL.md`) keeps only data that adb cannot read well
   GUI Apps page. Errors are plain (`scrcpy_missing`, `invalid_package`, `adb_error`).
 - **Checks:** unit tests in `crates/pocketdroid-core/src/scrcpy.rs` cover argument building, validation,
   scrcpy discovery and detached spawn wiring; live check on the DELL is recorded in `docs/STATUS.md`.
+
+## D-044 — Link release APK signing (2026-12-20)
+**Goal.** Ship an installable, update-compatible `org.pocketdroid.link` release APK for 1.0.
+- **Decision:** `companion/app/build.gradle.kts` signs the release build when `companion/keystore.properties`
+  exists (keys `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; `storeFile` is relative to
+  `companion/`). Without it the release build stays unsigned. `keystore.properties`, `*.jks` and `*.keystore`
+  are ignored by both the root `.gitignore` and `companion/.gitignore`; secrets are never committed.
+- **Key:** a 4096-bit RSA key (alias `pocketdroid-link`, valid until 2054) is stored on jarvis at
+  `~/.config/pocketdroid/link-release.jks` with its random password in
+  `~/.config/pocketdroid/keystore.properties` (folder 0700, files 0600). The user must back it up: updates
+  must use the same key. Certificate SHA-256: `3000418d667853ebe747dd2190d57dcb98d78f915cd3d5f25b8834dab8dfbe06`.
+- **Build:** the signed APK was built on the DELL with JDK 17 (`~/.gradle/jdks/eclipse_adoptium-17-amd64-linux.2`)
+  and SDK 35, verified by `apksigner` (APK Signature Scheme v2; v1/v3 false), and copied to
+  `dist/pocketdroid-link-1.0.0-release.apk` (ignored by git). File SHA-256:
+  `bba37261d77804c860a68b2971bcd14427ca0dc5535fcdadefa91fc091b45352`. The keystore copy and build folder on
+  the DELL were deleted after the build.
+- **Live check (fresh eyes, 2026-12-20):** on DELL with a fresh LineageOS 24.0 VM (KVM, Android 17, API 37)
+  the signed release APK installed and started Link (`link install` ok); a second `link install` (same-key
+  reinstall) also returned ok. `link status` reported app `1.0.0`, protocol 1, Android 17, and
+  `notificationAccess`/`usageAccess` true after the adb grants. `link notifications --limit 5` listed
+  Link's "Pocketdroid Link is ready" and a system notification; `link foreground` returned
+  `org.pocketdroid.link`. The test instance was stopped and deleted and temp files were removed on DELL
+  and jarvis. Android 10–12 release behavior remains unit-tested only.
+
+## D-045 — 1.0 release prep: version 1.0.0 and signed Link APK in app bundles (2026-12-20)
+**Goal.** Prepare the 1.0 release locally without pushing or publishing (D-037).
+- **Version:** the Rust workspace (`Cargo.toml`, `Cargo.lock`), Flutter GUI (`gui/pubspec.yaml` `1.0.0+1`,
+  widget test fixture) and Inno Setup `MyAppVersion` are now `1.0.0`. Nothing is committed, pushed or
+  published yet. The built Linux/Windows release bundles are not rebuilt yet.
+- **Link APK bundling:** both `installers/linux/build-bundle.sh` and `installers/windows/build-bundle.ps1`
+  now require the signed Link APK (default `dist/pocketdroid-link-1.0.0-release.apk`; override with
+  `--link-apk` / `-LinkApk`, or env `POCKETDROID_LINK_APK`) and copy it into the app folder as
+  `pocketdroid-link.apk` beside `pocketdroid` / `pocketdroid.exe`. The CLI already searches beside itself
+  for `pocketdroid-link.apk` (`find_link_apk`), so `link install` and the GUI Link card use the bundled APK
+  without `--apk` or an env var. The Linux tar, Windows ZIP, `dist/windows/app` and `Pocketdroid-Setup.exe`
+  (which copies `app\*`) all contain it. The signed APK is not committed; release builds supply and verify
+  it (D-044).
+- **Checks (fake GUI bundles, no real release build yet):** `cargo check --workspace` passed; CLI
+  `--version` printed `pocketdroid 1.0.0`; `bash -n` passed; Linux bundle on DELL and Windows bundle on ROG
+  each included `pocketdroid-link.apk` with SHA-256 `bba37261…45352`; a missing APK made both scripts stop
+  with a clear message. Temp test folders were removed on DELL and ROG.
+- **Still to do before 1.0 (only on explicit user ask for push/publish):** wait for the GALLAGHER
+  LineageOS 20 build and Android 10–15 image work (D-040), build real Linux/Windows GUI release bundles +
+  Inno Setup, test the installed app and bundled Link, remove or replace the hidden `v0.1.0` release, make
+  the repo public and publish release 1.0.
+
+## D-046 — Bliss OS 14/15/16 on the legacy BIOS path (2026-12-21)
+**Goal.** Cover Android 11–13 with prebuilt images on the legacy BIOS + ISO path before building Android 10/14/15.
+- **Catalog:** three new `ImageKind::LegacyIso` entries: `bliss-16` (Bliss OS 16.9.7, Android 13), `bliss-15`
+  (15.9.2, Android 12L) and `bliss-14` (14.10.3, Android 11), x86_64 FOSS Generic ISOs from SourceForge
+  (`blissos-x86`), each with URL, size and SHA-256. Family `Bliss OS`, license `GPL-3.0` (the FOSS images
+  include Apache-2.0 parts; the licensing page restricts the GApps/native-bridge builds).
+- **Graphics (`qemu.rs`):** legacy Bliss args keep `-vga std` for SeaBIOS, GRUB and the text installer and add
+  `-device virtio-gpu-pci,id=gpu0,xres=W,yres=H` for Android. With `-vga std` only, Android does not finish
+  booting. In framed mode the `-vnc` option gets `,display=gpu0` so the frame viewer shows Android instead of
+  the black std VGA console. Old Android-x86/CM-x86 arguments are unchanged.
+- **Installer (`legacy.rs`):** `Flow` has a Bliss variant chosen by the `bliss-` version prefix: boot menu
+  Down×3 + Enter (no `^I` hotkey), hotkey `c` for Create/Modify partitions, gdisk No, cfdisk label `dos`,
+  dismiss the "Please Wait - Restarting the installer" dialog, wait for the Choose Partition list and the
+  Choose filesystem screen before sending keys, drive-name dialog on all three versions (default `BlissOS`
+  on 14, `BlissOS_` on 15/16; Enter skips), format confirm No -> Yes, OTA No, GRUB2 Yes. Bliss dialogs are detected with a separate check because the OTA
+  dialog has text on the middle row. QMP screenshots read both the std VGA screen and `gpu0` and use the one
+  with more light, because the default screendump is black while Android draws on `gpu0`.
+- **UI/CLI:** Bliss version names (`Bliss OS 16`), `Bliss OS 1280×800` card text, boot-menu name `BlissOS`
+  in manual-install messages, help text, and `Screen: 1280x800 at 240 dpi (virtio GPU)` in status.
+- **Tests:** see `docs/STATUS.md` (DELL KVM, 2026-12-21).

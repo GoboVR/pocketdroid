@@ -109,10 +109,19 @@ impl Qmp {
 
     /// Save the current Android screen as a PPM (P6) image.
     pub fn screendump_ppm(&mut self, path: &Path) -> Result<()> {
-        let args = json!({
+        self.screendump_ppm_device(path, None)
+    }
+
+    /// Save the screen of one display device (for example `gpu0`) as a PPM (P6) image.
+    /// `None` uses the default display.
+    pub fn screendump_ppm_device(&mut self, path: &Path, device: Option<&str>) -> Result<()> {
+        let mut args = json!({
             "filename": path.to_string_lossy(),
             "format": "ppm"
         });
+        if let Some(d) = device {
+            args["device"] = json!(d);
+        }
         self.execute("screendump", Some(args)).map(|_| ())
     }
 

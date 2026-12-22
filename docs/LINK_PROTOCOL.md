@@ -2,7 +2,7 @@
 
 Pocketdroid Link is the Android companion app (D-040). This is version 1. It covers only data
 that adb cannot read well: status, active notifications and the foreground app. It uses no root,
-no internet permission and no external network listener. It is not implemented in the release yet.
+no internet permission and no external network listener. It is not in the public `v0.1.0` release yet.
 
 ## App and transport
 

@@ -8,8 +8,9 @@
 //! dialog and the disk is written.
 //!
 //! Installer menus differ between releases, so `Flow` maps each version to its real screens. The
-//! Android-x86 1.6 to 9.0 and CM-x86 14.1 flows are tested on the DELL (see docs/STATUS.md). Any
-//! other old image can be installed by hand in the window when this flow does not match.
+//! Android-x86 1.6 to 9.0, CM-x86 14.1 and Bliss OS 14 to 16 flows are tested on the DELL (see
+//! docs/STATUS.md). Any other old image can be installed by hand in the window when this flow does
+//! not match.
 
 use crate::presetup::Screen;
 use crate::qmp::Qmp;
@@ -19,13 +20,14 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn capture(qmp: &mut Qmp, path: &Path) -> Option<Screen> {
-    qmp.screendump_ppm(path).ok()?;
+fn capture_on(qmp: &mut Qmp, path: &Path, device: Option<&str>) -> Option<Screen> {
+    qmp.screendump_ppm_device(path, device).ok()?;
     let bytes = fs::read(path).ok()?;
     Screen::parse_ppm(&bytes).ok()
 }
 
-fn mostly_black(s: &Screen) -> bool {
+/// Count lit and total pixels in a sparse sample of the screen.
+fn sampled_lit(s: &Screen) -> (u32, u32) {
     let mut lit = 0u32;
     let mut total = 0u32;
     let step = 16.max(s.width / 40);
@@ -38,6 +40,37 @@ fn mostly_black(s: &Screen) -> bool {
             total += 1;
         }
     }
+    (lit, total)
+}
+
+/// Bliss OS VMs have two GPUs: `-vga std` (SeaBIOS, GRUB, installer text console) and
+/// `virtio-gpu-pci,id=gpu0` (Android graphics). The default QMP screendump is black while Android
+/// draws on gpu0, so capture the screen and the gpu0 screen and keep the one with more light.
+fn capture_bliss(qmp: &mut Qmp, path: &Path) -> Option<Screen> {
+    let a = capture_on(qmp, path, None);
+    let gpu_path = path.with_file_name(format!(
+        "{}-gpu0.ppm",
+        path.file_stem().and_then(|s| s.to_str()).unwrap_or("shot")
+    ));
+    let b = capture_on(qmp, &gpu_path, Some("gpu0"));
+    let _ = fs::remove_file(&gpu_path);
+    match (a, b) {
+        (Some(a), Some(b)) if sampled_lit(&b).0 > sampled_lit(&a).0 => Some(b),
+        (Some(a), _) => Some(a),
+        (None, b) => b,
+    }
+}
+
+fn capture(qmp: &mut Qmp, path: &Path, bliss: bool) -> Option<Screen> {
+    if bliss {
+        capture_bliss(qmp, path)
+    } else {
+        capture_on(qmp, path, None)
+    }
+}
+
+fn mostly_black(s: &Screen) -> bool {
+    let (lit, total) = sampled_lit(s);
     total > 0 && lit * 20 < total
 }
 
@@ -59,13 +92,10 @@ fn gray_dialog(s: &Screen) -> bool {
     is_gray(s.pixel(s.width / 2, s.height / 2))
 }
 
-/// A short question dialog (GRUB, EFI GRUB, read-write). The formatting progress dialog also has a
-/// blue frame and a grey center, but it is 70 columns wide; question dialogs are 61 columns or
-/// fewer, so their grey span on the middle row is under 80% of the screen width.
-fn question_dialog(s: &Screen) -> bool {
-    if !blue_frame(s) || !gray_dialog(s) {
-        return false;
-    }
+/// A grey dialog box on the middle row that is narrower than 80% of the screen. List screens fill
+/// the screen width, and the formatting progress screen has no grey box (question dialogs are 61
+/// columns or fewer; the 70-column progress dialog is excluded by the width check).
+fn narrow_gray_box(s: &Screen) -> bool {
     let y = s.height / 2;
     let mut min = s.width;
     let mut max = 0u32;
@@ -76,6 +106,18 @@ fn question_dialog(s: &Screen) -> bool {
         }
     }
     max > min && (max - min + 1) * 5 < s.width * 4
+}
+
+/// A short question dialog (GRUB, EFI GRUB, read-write). The formatting progress dialog also has a
+/// blue frame and a grey center, but it is 70 columns wide.
+fn question_dialog(s: &Screen) -> bool {
+    blue_frame(s) && gray_dialog(s) && narrow_gray_box(s)
+}
+
+/// Bliss OS dialogs (drive name, format confirm, OTA, GRUB2) are narrow grey boxes on the blue
+/// screen. Some have text on the middle row, so do not require a grey centre pixel.
+fn bliss_dialog(s: &Screen) -> bool {
+    blue_frame(s) && narrow_gray_box(s)
 }
 
 /// The "Congratulations!" dialog is taller than the question dialogs: its grey box starts in the
@@ -99,12 +141,13 @@ fn combo(q: &mut Qmp, codes: &[&str]) -> Result<()> {
 fn wait_until<F: FnMut(&Screen) -> bool>(
     q: &mut Qmp,
     shot: &Path,
+    bliss: bool,
     timeout: Duration,
     mut check: F,
 ) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {
-        if let Some(s) = capture(q, shot) {
+        if let Some(s) = capture(q, shot, bliss) {
             if check(&s) {
                 return true;
             }
@@ -141,9 +184,23 @@ struct Flow {
     read_write_question: bool,
     read_write_default_yes: bool,
     grub_default_yes: bool,
+    /// Bliss OS has its own boot menu and installer screens (D-046).
+    bliss: bool,
 }
 
 fn flow_for(version_id: &str) -> Flow {
+    if version_id.starts_with("bliss-") {
+        return Flow {
+            choose_down: false,
+            gpt_question: false,
+            format_default_yes: false,
+            efi_question: false,
+            read_write_question: false,
+            read_write_default_yes: false,
+            grub_default_yes: false,
+            bliss: true,
+        };
+    }
     match version_id {
         // 1.6: no GPT, no EFI, GRUB is Yes by default, no read-write question.
         "android-x86-1.6" => Flow {
@@ -154,6 +211,7 @@ fn flow_for(version_id: &str) -> Flow {
             read_write_question: false,
             read_write_default_yes: false,
             grub_default_yes: true,
+            bliss: false,
         },
         // 2.2, 3.2, 4.0: no GPT, GRUB is Yes by default, read-write is No by default.
         "android-x86-2.2" | "android-x86-3.2" | "android-x86-4.0" => Flow {
@@ -164,6 +222,7 @@ fn flow_for(version_id: &str) -> Flow {
             read_write_question: true,
             read_write_default_yes: false,
             grub_default_yes: true,
+            bliss: false,
         },
         // 4.3: no GPT, GRUB is No by default, read-write is Yes by default.
         "android-x86-4.3" => Flow {
@@ -174,6 +233,7 @@ fn flow_for(version_id: &str) -> Flow {
             read_write_question: true,
             read_write_default_yes: true,
             grub_default_yes: false,
+            bliss: false,
         },
         // 6.0-r3: old partition list (Create/Modify is first), but a GPT question. SeaBIOS has no
         // EFI, so it asks GRUB (No by default) and then read-write (No by default).
@@ -185,6 +245,7 @@ fn flow_for(version_id: &str) -> Flow {
             read_write_question: true,
             read_write_default_yes: false,
             grub_default_yes: false,
+            bliss: false,
         },
         // 4.4, 5.1, 8.1, 9.0, CM-x86 14.1: newer partition list, GPT question, EFI GRUB question,
         // GRUB is No by default.
@@ -196,6 +257,7 @@ fn flow_for(version_id: &str) -> Flow {
             read_write_question: true,
             read_write_default_yes: true,
             grub_default_yes: false,
+            bliss: false,
         },
     }
 }
@@ -210,40 +272,62 @@ pub fn auto_install(
     progress: ProgressSink,
 ) -> Result<bool> {
     let flow = flow_for(version_id);
-    progress(ProgressEvent::Step(
-        "Booting the Android-x86 installer (legacy BIOS)…".into(),
-    ));
+    let bliss = flow.bliss;
+    let product = if bliss { "BlissOS" } else { "Android-x86" };
+    progress(ProgressEvent::Step(format!(
+        "Booting the {product} installer (legacy BIOS)…"
+    )));
 
-    // 1. Wait for the graphical boot menu, then use the menu hotkey for "Installation".
-    // The menu layout differs between versions (4.4 has a VESA entry, 9.0 has Advanced options),
-    // but every release marks the Installation entry with the hotkey ^I.
-    if !wait_until(qmp, shot, Duration::from_secs(45), |s| !mostly_black(s)) {
+    // 1. Wait for the graphical boot menu, then select "Installation".
+    // Android-x86 marks the Installation entry with the hotkey ^I. Bliss OS has no hotkey:
+    // Installation is the fourth entry (below Live CD, PC-Mode and PC-Mode w/ FFMPEG).
+    if !wait_until(qmp, shot, bliss, Duration::from_secs(45), |s| !mostly_black(s)) {
         return Ok(false);
     }
     // SeaBIOS screens are also non-black. Give the menu time to appear and become interactive.
     std::thread::sleep(Duration::from_millis(4000));
-    key(qmp, "i")?;
+    if bliss {
+        for _ in 0..3 {
+            key(qmp, "down")?;
+        }
+    } else {
+        key(qmp, "i")?;
+    }
     key(qmp, "ret")?;
 
     // 2. Wait for the blue installer dialog ("Choose Partition").
-    if !wait_until(qmp, shot, Duration::from_secs(90), blue_frame) {
+    if !wait_until(qmp, shot, bliss, Duration::from_secs(90), blue_frame) {
         return Ok(false);
     }
     std::thread::sleep(Duration::from_millis(1500));
-    progress(ProgressEvent::Step("Partitioning the Android disk…".into()));
+    progress(ProgressEvent::Step(format!("Partitioning the {product} disk…")));
 
-    // Go to "Create/Modify partitions" and open it.
-    if flow.choose_down {
-        key(qmp, "down")?;
-    }
-    key(qmp, "ret")?;
-    std::thread::sleep(Duration::from_millis(2000));
-    if flow.gpt_question {
-        // "Do you want to use GPT?" -> No (default).
+    if bliss {
+        // Bliss OS: the cursor starts on "Restart the installer"; hotkey `c` opens
+        // "Create/Modify partitions". Then "switch to gdisk?" -> No (default), and cfdisk asks
+        // for the label type with gpt first: choose dos (MBR) for SeaBIOS.
+        key(qmp, "c")?;
         key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2000));
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(1500));
+        key(qmp, "down")?;
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2000));
+    } else {
+        // Go to "Create/Modify partitions" and open it.
+        if flow.choose_down {
+            key(qmp, "down")?;
+        }
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2000));
+        if flow.gpt_question {
+            // "Do you want to use GPT?" -> No (default).
+            key(qmp, "ret")?;
+        }
     }
     // Wait for cfdisk (black text screen).
-    if !wait_until(qmp, shot, Duration::from_secs(30), |s| !blue_frame(s)) {
+    if !wait_until(qmp, shot, bliss, Duration::from_secs(30), |s| !blue_frame(s)) {
         return Ok(false);
     }
     std::thread::sleep(Duration::from_millis(1000));
@@ -264,56 +348,123 @@ pub fn auto_install(
     // still writing, it is lost; send it again when the blue Choose Partition screen is late.
     std::thread::sleep(Duration::from_millis(5000));
     key(qmp, "q")?;
-    if !wait_until(qmp, shot, Duration::from_secs(8), blue_frame) {
+    if !wait_until(qmp, shot, bliss, Duration::from_secs(8), blue_frame) {
         key(qmp, "q")?;
-        if !wait_until(qmp, shot, Duration::from_secs(30), blue_frame) {
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(30), blue_frame) {
+            return Ok(false);
+        }
+    }
+    if bliss {
+        // After cfdisk Bliss shows a "Please Wait - Restarting the installer" dialog. Dismiss
+        // it with Enter and wait for the full-width "Choose Partition" list with sda1.
+        for _ in 0..3 {
+            if let Some(s) = capture(qmp, shot, bliss) {
+                if blue_frame(&s) && !bliss_dialog(&s) {
+                    break;
+                }
+            }
+            key(qmp, "ret")?;
+            std::thread::sleep(Duration::from_millis(2000));
+        }
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(30), |s| {
+            blue_frame(s) && !bliss_dialog(s)
+        }) {
             return Ok(false);
         }
     }
 
     // 3. Back at "Choose Partition" with sda1 selected.
-    std::thread::sleep(Duration::from_millis(1000));
+    std::thread::sleep(Duration::from_millis(if bliss { 1500 } else { 1000 }));
+    let before = if bliss {
+        capture(qmp, shot, bliss).map(|s| screen_sig(&s))
+    } else {
+        None
+    };
     key(qmp, "ret")?; // OK on sda1.
-    std::thread::sleep(Duration::from_millis(2500));
+    if bliss {
+        // Wait for the "Choose filesystem" screen to appear before sending keys; if Down is
+        // sent during the transition it is lost and Enter picks "Do not re-format".
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(15), |s| {
+            blue_frame(s) && Some(screen_sig(s)) != before
+        }) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+    } else {
+        std::thread::sleep(Duration::from_millis(2500));
+    }
 
-    progress(ProgressEvent::Step(
-        "Formatting and installing Android-x86…".into(),
-    ));
+    progress(ProgressEvent::Step(format!(
+        "Formatting and installing {product}…"
+    )));
     // "Choose filesystem": Do not format -> first real filesystem (ext3/ext4).
     key(qmp, "down")?;
     key(qmp, "ret")?;
-    std::thread::sleep(Duration::from_millis(2500));
-    // "Are you sure to format sda1?" Newer 4.4+ have No selected (left -> Yes); older
-    // 1.6-4.3 have Yes selected.
-    if !flow.format_default_yes {
-        key(qmp, "left")?;
-    }
-    key(qmp, "ret")?;
-    // Formatting takes a few seconds, longer on bigger disks. Wait for the GRUB question dialog,
-    // not the wide formatting progress bar.
-    std::thread::sleep(Duration::from_millis(2000));
-    if !wait_until(qmp, shot, Duration::from_secs(90), question_dialog) {
-        return Ok(false);
-    }
-    std::thread::sleep(Duration::from_millis(500));
-    // "Do you want to install boot loader GRUB?" Older 1.6-4.0 have Yes selected; newer have
-    // Skip selected, so left switches to Yes.
-    if !flow.grub_default_yes {
-        key(qmp, "left")?;
-    }
-    key(qmp, "ret")?;
-    std::thread::sleep(Duration::from_millis(2500));
-    if flow.efi_question {
-        // "Do you want to install EFI GRUB?" -> Skip (default).
+    std::thread::sleep(Duration::from_millis(if bliss { 3000 } else { 2500 }));
+    if bliss {
+        // All Bliss versions ask "Would you like to customize the formatted drive name?"
+        // before the format confirmation (default BlissOS/BlissOS_, Enter skips).
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(30), bliss_dialog) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(500));
         key(qmp, "ret")?;
         std::thread::sleep(Duration::from_millis(2500));
-    }
-    if flow.read_write_question {
-        // "Install /system as read-write?" -> Yes starts the copy.
-        if !flow.read_write_default_yes {
+        // "Are you sure to format sda1?" -> No selected, left + Enter for Yes.
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(30), bliss_dialog) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        key(qmp, "left")?;
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2500));
+        // Formatting takes a few seconds. Wait for the OTA question, not the progress screen.
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(90), bliss_dialog) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        // "prepare for OTA update? This operation will double the system size!" -> No
+        // (default Yes, so right + Enter).
+        key(qmp, "right")?;
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2500));
+        // "install Grub2 bootloader?" -> Yes (default Skip, so left + Enter).
+        key(qmp, "left")?;
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2500));
+    } else {
+        // "Are you sure to format sda1?" Newer 4.4+ have No selected (left -> Yes); older
+        // 1.6-4.3 have Yes selected.
+        if !flow.format_default_yes {
             key(qmp, "left")?;
         }
         key(qmp, "ret")?;
+        // Formatting takes a few seconds, longer on bigger disks. Wait for the GRUB question
+        // dialog, not the wide formatting progress bar.
+        std::thread::sleep(Duration::from_millis(2000));
+        if !wait_until(qmp, shot, bliss, Duration::from_secs(90), question_dialog) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        // "Do you want to install boot loader GRUB?" Older 1.6-4.0 have Yes selected; newer have
+        // Skip selected, so left switches to Yes.
+        if !flow.grub_default_yes {
+            key(qmp, "left")?;
+        }
+        key(qmp, "ret")?;
+        std::thread::sleep(Duration::from_millis(2500));
+        if flow.efi_question {
+            // "Do you want to install EFI GRUB?" -> Skip (default).
+            key(qmp, "ret")?;
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        if flow.read_write_question {
+            // "Install /system as read-write?" -> Yes starts the copy.
+            if !flow.read_write_default_yes {
+                key(qmp, "left")?;
+            }
+            key(qmp, "ret")?;
+        }
     }
 
     // 4. Wait for the final "Congratulations" dialog with a written disk. The installing progress
@@ -324,7 +475,7 @@ pub fn auto_install(
     while start.elapsed() < Duration::from_secs(300) {
         let disk_bytes = fs::metadata(disk).map(|m| m.len()).unwrap_or(0);
         if disk_bytes > 50 * 1024 * 1024 {
-            if let Some(s) = capture(qmp, shot) {
+            if let Some(s) = capture(qmp, shot, bliss) {
                 if congrats(&s) {
                     let sig = screen_sig(&s);
                     match last {

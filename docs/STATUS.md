@@ -802,9 +802,9 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   03:55 EST.
 - **Cleanup:** `LinkTest` stopped and deleted, `~/tmp/pd-live`, `~/tmp/pd-phase6`, test scripts and logs
   removed on the DELL after the checks; `~/tmp/pd-link` APKs kept for later tests.
-- **Not tested:** the release APK is unsigned; Link was tested with the debug APK on LineageOS 24.0
-  only (Android 10–12 paths and older app-window mirror path are unit-tested only); Windows/macOS Link
-  and per-app windows are untested.
+- **Not tested:** Android 10–12 paths and the older app-window mirror path are unit-tested only;
+  Windows/macOS Link and per-app windows are untested. (The earlier Phase 6 test used the debug APK; the
+  release APK is now signed and tested, see D-044.)
 
 ### Real-GUI checks: Link card, Open in window, tray and notifications (2026-12-20, DELL)
 - **Setup:** Linux release GUI (`~/tmp/pd-phase6/gui/build/linux/x64/release/bundle/pocketdroid_gui`)
@@ -889,16 +889,271 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   showed on screen; DND was turned back on and its original config restored. The close button always
   hides to the tray; there is no setting yet to quit on close. Windows and macOS tray/notifications are
   not tested.
-- Link v1 and per-app windows were tested live on the DELL with LineageOS 24.0 and the debug Link APK;
-  the release APK is unsigned, and Android 10–12 paths (app-window mirror mode, older permission
-  screens) were only covered by unit tests. The Link GUI card and **Open in window** button were clicked
-  through in the real GUI on the DELL (see the real-GUI section above). Windows and macOS were not
-  tested.
+- Link v1 and per-app windows were tested live on the DELL with LineageOS 24.0; the signed release APK
+  was installed and passed install, same-key reinstall, status, notifications and foreground checks
+  (D-044), and an earlier live test used the debug APK. Android 10–12 paths (app-window mirror mode,
+  older permission screens) were only covered by unit tests. The Link GUI card and **Open in window**
+  button were clicked through in the real GUI on the DELL (see the real-GUI section above). Windows and
+  macOS were not tested.
+
+## Link release APK signing (2026-12-20)
+- `companion/app/build.gradle.kts` now signs the release APK when `companion/keystore.properties` exists;
+  `.gitignore` excludes `keystore.properties` and `*.jks`/`*.keystore` (D-044).
+- A 4096-bit RSA key (`pocketdroid-link`, valid until 2054) is stored on jarvis at
+  `~/.config/pocketdroid/link-release.jks` with its random password in owner-only
+  `~/.config/pocketdroid/keystore.properties`. Certificate SHA-256:
+  `3000418d667853ebe747dd2190d57dcb98d78f915cd3d5f25b8834dab8dfbe06`.
+- Built signed release APK on DELL with JDK 17 + SDK 35; `apksigner verify --print-certs` says `Verifies`
+  with APK Signature Scheme v2 (v1/v3 false) and the certificate above. File SHA-256
+  `bba37261d77804c860a68b2971bcd14427ca0dc5535fcdadefa91fc091b45352`; saved to
+  `dist/pocketdroid-link-1.0.0-release.apk` (gitignored). Keystore copy and build temp on DELL removed.
+- Fresh-eyes review: `backend.rs` now probes `egl-headless` only for hardware headless/framed starts;
+  keystores are also ignored in `companion/.gitignore`; `docs/LINK_PROTOCOL.md` says Link is not in the
+  public `v0.1.0` release yet. Backend-vm tests repeated: 29 passed.
+- Live test with the signed release APK (DELL, fresh LineageOS 24.0 VM, KVM, Android 17/API 37): `link
+  install` returned ok and started Link; a second `link install` (same-key reinstall) returned ok. `link
+  status` reported app `1.0.0`, protocol 1, Android 17; after adb grants, `notificationAccess` and
+  `usageAccess` were true. `link notifications --limit 5` listed Link's "Pocketdroid Link is ready" and
+  a system notification; `link foreground` returned `org.pocketdroid.link`. The VM was stopped and
+  deleted; DELL `~/tmp/pd-linktest` and jarvis test logs were removed.
+- Not checked: Android 10–12 release behavior (unit tests only).
+
+## GPU hardware re-check (2026-12-20, DELL + ROG)
+Goal: make `--gpu hardware` work beyond the old experimental `sdl,gl=on` path (D-028). Test image:
+LineageOS 24.0 `virtio_x86_64` (SHA-256 `bb045088…`, same as the catalog entry). Results:
+- **Code bug found and fixed:** hardware mode in headless or framed mode passed `-display none` with
+  `virtio-gpu-gl-pci`; QEMU rejects that with "The display backend does not have OpenGL support enabled".
+  `gpu_choice` now uses `-display egl-headless,gl=on` when QEMU lists `egl-headless` (`qemu -display help`),
+  and `backend.rs` stops with error `gpu_unavailable` plus a plain fix when it does not. New unit tests cover
+  hardware headless and framed args; backend-vm tests: 29 passed. Windowed hardware keeps `sdl,gl=on`.
+- **DELL (Intel HD 520, KVM, QEMU 11.1.4):** `virtio-gpu-gl-pci` + `sdl,gl=on` boots Android
+  (`sys.boot_completed=1` in 53 s, QEMU alive) but the QEMU window shows only the placeholder `Display output
+  is not active.` and no Android UI. QMP screendump says `no surface`; QEMU logs
+  `vrend_renderer_transfer_internal: context error reported 7 "android.display" IOV data size exceeds
+  resource capacity`; guest serial shows `udmabuf` denials for RenderThread and `llvmpipe` processes. This
+  QEMU has no `egl-headless` module, so hardware headless/framed now stops with `gpu_unavailable`. Software
+  mode works and shows the kernel console in QMP.
+- **ROG (AMD Radeon, WHPX, QEMU 11.1.0):** tests ran in the desktop session through a temporary scheduled
+  task. Reproduced `sdl,gl=on` crash at 28 s and `gtk,gl=on` crash at 19 s. `sdl,gl=es` (ANGLE) fails at
+  start with `qemu_gl_create_compile_shader` (with `virtio-gpu-gl-pci` and `virtio-vga-gl`); `gtk,gl=es` is
+  not supported and crashes like `gl=on`. QEMU keeps only the last `-display`, so combining GTK/SDL with an
+  EGL display gave no window. `egl-headless,gl=on` stays alive and reaches `sys.boot_completed=1` in about
+  130-143 s; VNC port opens, but the VNC frame is black and QMP screendump says `no surface`. QEMU logs
+  repeated `virtio_gpu_virgl_process_cmd: ctrl 0x103, error 0x1203`.
+- **Outcome:** hardware GPU remains experimental and off by default; the default software mode is still the
+  usable choice. Not a 1.0 blocker. Test VMs, temp images, helper scripts, scheduled tasks and screenshots
+  were removed from both PCs.
+
+## 1.0 release prep (2026-12-20/21, in progress; no push or publish yet)
+- **Version:** workspace `Cargo.toml`/`Cargo.lock`, GUI `pubspec.yaml` (`1.0.0+1`), GUI test fixture and Inno
+  Setup `MyAppVersion` are now `1.0.0` (D-045). `cargo check --workspace` passed and the release CLI printed
+  `pocketdroid 1.0.0` on DELL. The real Linux and Windows Flutter bundles are built (below).
+- **Signed Link APK bundling:** `installers/linux/build-bundle.sh` and
+  `installers/windows/build-bundle.ps1` now require the signed Link APK (default
+  `dist/pocketdroid-link-1.0.0-release.apk`; override with `--link-apk` / `-LinkApk` or
+  `POCKETDROID_LINK_APK`). They copy it into the app folder as `pocketdroid-link.apk` beside `pocketdroid` /
+  `pocketdroid.exe`; the CLI already searches there, so `link install` and the GUI Link card use it without
+  `--apk`. The Linux tar, Windows ZIP, `dist/windows/app` and `Pocketdroid-Setup.exe` include it.
+- **Smoke checks with fake GUI bundles:** Linux bundle on DELL and Windows bundle on ROG each produced an
+  archive/app folder with `pocketdroid-link.apk` (SHA-256 `bba37261…45352`) and failed clearly when the APK
+  was missing; DELL/ROG temp folders were removed. `bash -n` passed. The real bundles are below.
+- **Real Linux bundle (2026-12-21, DELL):** Flutter 3.50.2 `flutter build linux --release` passed; then
+  `installers/linux/build-bundle.sh` built `dist/linux/pocketdroid-linux-x86_64.tar.gz` (12 MB, SHA-256
+  `bb09446182efa4a4cdece583972c15a0c837c4d900584d095b613b62e45eea49`; `sha256sum -c` OK). Extracted contents:
+  `pocketdroid` (prints `pocketdroid 1.0.0`; `versions` lists bliss-14/15/16), `pocketdroid_gui`, Flutter
+  `data/`, `pocketdroid-link.apk` with SHA-256 `bba37261…45352` (same as the signed APK), LICENSE and README.
+  The GUI window was not started on a desktop and the installed bundle was not run yet.
+- **Real Windows bundle and installer (2026-12-21, ROG):** Flutter 3.50.2 `flutter build windows --release`
+  first stopped on missing `atlbase.h`; installed the VS Build Tools component
+  `Microsoft.VisualStudio.Component.VC.ATL` (exit 0, header present) and the rebuild passed. Then
+  `installers/windows/build-bundle.ps1` built `dist/windows/pocketdroid-windows-x64.zip` (14 MB, SHA-256
+  `8ea63896f1486b0e31df7717d5770891d714bc613826988f0da6916984152f1a`, matches the `.sha256` file),
+  `dist/windows/app/` and Inno Setup 6 `ISCC.exe` built `dist/windows/Pocketdroid-Setup.exe` (12 MB, SHA-256
+  `57064d5d8b293e6382fad3d4fc9f41b2423ff8b8e7e9db1ab6af3f870b137e4a`). The app folder and ZIP contain 23
+  entries: `pocketdroid.exe` (prints `pocketdroid 1.0.0`; `versions` lists bliss-14/15/16),
+  `pocketdroid_gui.exe`, `pocketdroid-link.apk` with SHA-256 `bba37261…45352` (same as the signed APK),
+  Flutter `data/`, DLLs, LICENSE and README. Copies are in jarvis `dist/windows/`.
+- **Windows installer test (2026-12-21, ROG):** ran `Pocketdroid-Setup.exe` with `/VERYSILENT
+  /SUPPRESSMSGBOXES /NORESTART /TASKS=` (QEMU and launch tasks off); exit 0. Installed to
+  `%LOCALAPPDATA%\Programs\Pocketdroid` with all app files and the uninstaller; `pocketdroid-link.apk`
+  SHA-256 `bba37261…45352`; `pocketdroid.exe --version` = `pocketdroid 1.0.0` and `versions` lists
+  bliss-14/15/16; GUI was not running; the PATH entry had the app folder; the log had no QEMU or launch
+  commands. Uninstall (`unins000.exe /VERYSILENT`) exit 0: app folder, PATH entry and uninstall registry key
+  were removed. The existing `%LOCALAPPDATA%\Pocketdroid` data folder was already there before the test and
+  was left alone; temp files were removed.
+- **Linux GUI bundle window test (2026-12-21, DELL KDE Wayland):** extracted `dist/linux/pocketdroid-linux-x86_64.tar.gz`
+  to a temp folder with a test `POCKETDROID_HOME` holding two instances (`ReleaseCheck` lineage-24.0 and
+  `BlissCheck` bliss-16). Started `./pocketdroid_gui` in the user's Wayland session with `POCKETDROID_CLI`
+  unset and the bundle not on PATH; the active-window screenshot (spectacle) showed the Pocketdroid window with
+  "My Androids", both instance cards (`Bliss OS 16`, `Bliss OS 1280×800`, `Stopped`, `Installed`; `LineageOS
+  24.0`, `Desktop 1280×800`, `Stopped`, `Setup done`) and the core warning banner from `doctor`. The GUI was
+  closed after the check; the temp bundle, test home and screenshot were removed. The GUI used its bundled
+  `pocketdroid` next to it. No buttons were clicked.
+- **Remaining release steps (only on explicit user ask):** remove or replace the hidden `v0.1.0` release; make
+  the repo public and publish release 1.0. No commit, push or publish is done now.
+
+## LineageOS 20 image test (2026-12-20/21, DELL KVM, Q35, 4 GB RAM, QEMU 11.1.4)
+Goal: boot the finished LineageOS 20 (`virtio_x86_64`, Android 13) image in a VM and check the basics.
+- **Image from GALLAGHER build:** `lineage_virtio_x86_64-ota-eng.user.zip` 722 MB, SHA-256
+  `0107c3379d6210b0d74aab1a86847b3f322124880c7f009d7e9d551e25bbf133`. A hand-made FAT32 installer image
+  (`lineage-install.img`, 795 MB, SHA-256 `6d654139df39f6f3f6c778ee19226d89516c5159e1f4f965bbd1be12559943e6`)
+  boots GRUB + Lineage recovery UI (Version 20.0, product `virtio_x86_64`).
+- **Stock install fails:** recovery "Apply update" shows only "Apply from ADB". Recovery's volume manager
+  cannot read `/sys/.../sda/device/vendor` (SELinux denies `recovery` read of sysfs), so the USB FAT install
+  volume is not listed; ADB sideload stays offline because QEMU has no USB gadget (functionfs). fastbootd
+  starts and answers over TCP, but every partition lookup fails because `/dev/block/by-name` links do not
+  exist.
+- **Stock disk boot fails:** first-stage init cannot find `/dev/block/by-name/super` and panics ("Failed to
+  mount required partitions early"). Root cause: the image cmdline has `androidboot.boot_devices=any`
+  (`device/virt/virt-common/BoardConfigVirtCommon.mk`), but Android 13 init only creates
+  `/dev/block/by-name` links for devices that match `boot_devices`; the Q35 virtio-blk PCI device name is
+  `pci0000:00/0000:00:02.0` (or another slot). This also breaks `/dev/block/by-name/misc` and EFI handling
+  in recovery.
+- **Test-only workaround (not in the repo):** built `super.img` host-side from the OTA `.new.dat.br` +
+  transfer lists (`sdat2img.py`, `lpmake`) and wrote `super`, `boot.img` and `EFI.img` at the GPT offsets
+  directly. Patched the EFI `grub.cfg` cmdline to `androidboot.boot_devices=pci0000:00/0000:00:01.0`,
+  `androidboot.graphics=swiftshader`, `androidboot.nobootanim=1`; the VM used `-device virtio-gpu-pci`
+  (QEMU module from the extracted prefix). The VM also needs the `androidboot.install=1` path only for the
+  installer image.
+- **Graphics:** with `-vga std` (no virtio-gpu) or with virtio-gpu and default graphics, SurfaceFlinger
+  aborts (signal 6) 4 times and init reboots to recovery. With `virtio-gpu-pci` + `swiftshader`, Android
+  reaches `sys.boot_completed=1` in about 22 s (one early SurfaceFlinger abort at ~9 s, then it restarts).
+- **Works (checked via QMP screenshots and input):** setup wizard to launcher, built-in apps (Browser,
+  Calculator, Calendar, Camera, Clock, Contacts, Files, Gallery, Music, Recorder, AudioFX, Settings),
+  Settings pages, display 1280x800, mouse/tablet input, DHCP network (IP 10.0.2.15 + IPv6), storage view
+  (8 GB total, 4.1 GB system), version `20-20261220-UNOFFICIAL-virtio_x86_64` (Android 13,
+  `TQ3A.230901.001 test-keys`).
+- **Fails or missing:** no Wi-Fi and no Bluetooth (About phone shows unavailable; setup skips network), no
+  battery ("Problem reading the battery meter"), default time zone GMT-11 Samoa and clock not synced,
+  adbd stopped (no adb shell checks), camera and sound not testable (VM has no such devices).
+- All test VMs, images, scripts and screenshots were removed from DELL, GALLAGHER and jarvis.
+
+## Prebuilt Bliss OS ISO test (2026-12-21, DELL KVM, i440fx `pc`, QEMU 11.1.4)
+Goal: test if prebuilt Bliss OS images (BlissLabs SourceForge archives, x86_64, FOSS Generic) work for
+Pocketdroid's legacy BIOS + ISO path, so Android 11–13 may not need long LineageOS builds. VM: 4 GB RAM, 4 cores,
+16 GB qcow2 IDE disk, 1280x800, QEMU args copied from `qemu.rs` `build_legacy_args` (SeaBIOS `pc`, IDE disk +
+CD-ROM, e1000, `usb-tablet`/`usb-kbd`, `-vga std`).
+- **ISOs tested (size, SHA-256):** Bliss 16.9.7 Android 13 `Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso`
+  (2,342,518,784; `735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e`), Bliss 15.9.2 Android
+  12L `Bliss-v15.9.2-x86_64-OFFICIAL-foss-20241011.iso` (2,019,557,376;
+  `686d53f5f270ac2924430a88f9fb94085936a45fcff849044fade792fa39739b`), Bliss 14.10.3 Android 11
+  `Bliss-v14.10.3-x86_64-OFFICIAL-foss-20241012.iso` (2,040,528,896;
+  `44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577`).
+- **ISO boot and installer:** all three boot the GRUB menu at 640x480 in legacy BIOS mode (entries: Live CD,
+  PC-Mode (Intel), PC-Mode (Intel) w/ FFMPEG, Installation, VM and other options). There is no `^I` hotkey;
+  Installation is Down×3 + Enter. The installer is the Android-x86 text installer (720x400, blue dialogs) modified
+  by BlissLabs. Flow differs from Android-x86 4.4+: "Choose Partition" has no `/dev/sda` entry and lists
+  Create/Modify partitions, Setup userdata partition, Restart the installer, Open command-line shell; the cursor
+  starts on Restart (Enter restarts the installer), so use hotkey `c` + Enter for Create/Modify partitions. Then
+  "switch to gdisk?" -> default No (Enter); cfdisk "Select label type" defaults to gpt -> Down + Enter for dos (MBR,
+  used for SeaBIOS). The rest matches the existing flow: cfdisk n/ret/ret/b/shift+w/y/e/s/ret/wait/q, Enter on sda1,
+  Down + Enter for ext4, format confirm No -> Left + Enter. Bliss 15 and 16 ask "customize the formatted drive name?"
+  (default BlissOS_ on 15/16, BlissOS on 14; Enter skips; this research note first missed the Bliss 14 dialog,
+  confirmed in the implementation test below). All three ask "prepare for OTA update? This operation will
+  double the system size!" (default Yes -> Right + Enter for No) and "install Grub2 bootloader?" (default Skip ->
+  Left + Enter for Yes). No EFI GRUB question and no read-write question in BIOS mode. Install ends with the
+  "Congratulations! BlissOS-X is installed successfully" dialog. Installed disk uses 5.1 GB of 16 GB; layout is
+  `/boot` + `/android-<date>/{data,initrd.img,kernel,system.img}` + graphical GRUB2 menu (1024x768, ~5 s, entries
+  with FFMPEG, PC-Mode, VM Options, Debugging, Advanced options).
+- **Graphics and boot:** with only `-vga std` the installed disk boots the kernel (Bliss 16.9.7: 6.1.112-gloria-xanmod1)
+  but Android does not finish: screen stays on the kernel console and ADB TCP 5555 stays offline (8 min on Bliss
+  16). Keeping `-vga std` and adding `-device virtio-gpu-pci,id=gpu0,xres=1280,yres=800` makes Bliss 16 reach
+  `sys.boot_completed=1` in about 85 s (DELL `qemu-base` lacks the module; the extracted qprefix was used, and
+  `pocketdroid doctor` already asks for the desktop QEMU modules that include it). With both GPUs QMP `screendump`
+  of the default display is black; use `screendump` with `device: gpu0` or `adb exec-out screencap`. Window and VNC
+  mode with two GPUs were not tested. In inner GRUB Debugging -> Debug the root shell showed no `/dev/dri` and
+  SurfaceFlinger aborted with "Binder driver could not be opened" (debug init shell stage); the exact cause of the
+  `-vga std`-only failure is not proven.
+- **Basics with virtio-gpu-pci:** Bliss 16.9.7 = Android 13, SDK 33, build `TQ3A.230901.001.C1`, model `Generic
+  Android-x86_64`, build type user, 1280x800 at 160 dpi, eth0 DHCP 10.0.2.15 + IPv6, adb over TCP authorized
+  (`ro.adb.secure=0`), 318 packages (5 third-party: KernelSU, Amaze File Manager, OpenCamera, Termux, Xtr
+  keymapper). First screen is "Select a Home app" (Taskbar for Bliss OS, Launcher3, Smart Dock); picking Launcher3
+  "Just once" shows the Bliss home screen. Bliss 15.9.2 = Android 12L (release 12), SDK 32, build
+  `SQ3A.220705.004`, 1280x800 at 160 dpi, eth0 10.0.2.15, adb authorized, 289 packages; the home chooser lists
+  Taskbar for Bliss OS, Quickstep, Smart Dock (Quickstep chosen, home screen shown). Bliss 14.10.3 = Android 11
+  boots to the lock screen (seen with `screendump device=gpu0`: clock, date Mon Dec 21, keyboard and Settings
+  notifications); ADB TCP stays offline because USB debugging is off by default. Bliss 14 was not unlocked or
+  finished.
+- **Fit for Pocketdroid:** good, with three changes: (1) add Bliss catalog entries (the three ISOs above);
+  (2) legacy QEMU args for Bliss need `-vga std` plus a virtio-gpu-pci device (and a working display of that GPU
+  for the user window/VNC is still to check); (3) a Bliss variant in `legacy.rs` (boot menu Down×3 + Enter, hotkey
+  `c` on Choose Partition, `dos` label, optional drive-name dialog on 15/16, OTA No, GRUB2 Yes, no EFI/read-write
+  prompts), with messages saying BlissOS. Bliss 15/16 have adb ready after boot, so Pocketdroid `shell`/`install`
+  work without the welcome wizard; Bliss 14 needs USB debugging on (same as Android-x86 9.0). The Bliss archives
+  are frozen snapshots (public images paused August 2026) and the FOSS builds have no GApps.
+- **UEFI test (q35 + OVMF, Bliss 16.9.7, same ISO SHA-256):** installation and boot work. VM: `-machine q35`,
+  OVMF `/usr/share/edk2/x64/OVMF_CODE.4m.fd` (non-secure-boot) with a writable copy of `OVMF_VARS.4m.fd`,
+  virtio-blk disk, SATA `ide-cd` ISO, e1000, xHCI tablet/keyboard, `-vga std` + `virtio-gpu-pci,id=gpu0`.
+  The ISO UEFI GRUB menu is at 1024x768 (Live, Live w/ FFMPEG, Live PC-Mode, Live PC-Mode w/ FFMPEG,
+  Installation = Down×4 + Enter, VM Options, Debugging, Advanced options). The installer dialogs are 800x600.
+  Flow: "WARNING: UEFI System detected" pause (OK or wait 7 s) -> "Choose Partition" menu with Create/Modify
+  partitions, Restart the installer, Open command-line shell, Skip (Not Recommended). Enter on this menu gives
+  "Error: This is not an EFI System Partition, please check again". A GPT disk with an EFI System partition is
+  needed first: from Open command-line shell run `sgdisk --zap-all /dev/vda`,
+  `sgdisk --new=1::+260M --typecode=1:EF00 --largest-new=2 --typecode=2:8300 /dev/vda`,
+  `mkdosfs -n EFI /dev/vda1`, `exit` (cfdisk from Create/Modify partitions also works: label gpt, 512M
+  partition, type EFI System, rest Linux filesystem). The installer restarts (normal loop) and the menu now
+  lists `vda1 vfat EFI` and `vda2`; pick vda1 -> filesystem "Do not re-format" -> confirm Yes -> pick vda2 ->
+  ext4 -> drive name (Enter) -> format confirm Yes -> "prepare for OTA update?" No -> copies files (~2.1 GB) ->
+  "Choose EFI Boot" (Grub2 EFI Bootloader / rEFInd) -> Grub2 EFI Bootloader -> "BlissOS-16.9.7 is installed
+  successfully". The installer script also has an `AUTO_INSTALL` kernel parameter whose `auto_partition` makes the
+  same 260M EF00 ESP + 8300 GPT layout with sgdisk; not tested. Booting the installed disk alone under OVMF
+  (no ISO) shows the installed GRUB2 graphical menu (BlissOS-16.9.7, FFMPEG, PC-Mode, VM Options, Debugging,
+  Advanced options, "BlissOS at hd0,gpt1 ->") at 1024x768. The default entry boots Android 13:
+  `sys.boot_completed=1` in about 85 s, SDK 33, build `TQ3A.230901.001.C1`, kernel 6.1.112-gloria-xanmod1,
+  1280x800, eth0 10.0.2.15, adb device, 318 packages, `/data` on vda2 (15G, 4.6G used), home chooser "Select a
+  Home app" -> Launcher3 -> Always -> Bliss home screen (seen with `adb exec-out screencap`; QMP `gpu0`
+  screendump was black). The same GPU pair was used; `-vga std` only was not re-tested in UEFI. Bliss 15/14 UEFI
+  were not tested. Secure Boot was off (Bliss does not support it).
+- All test VM disks, ISOs, screenshots and helper scripts were removed from DELL `~/tmp/pd-bliss`,
+  `~/tmp/pd-bliss-uefi` and jarvis.
+
+## Bliss OS entries on the legacy BIOS path (2026-12-21, implementation + DELL test)
+Implementation of the research above (D-046).
+- **Catalog:** `bliss-16` (Bliss OS 16.9.7, Android 13), `bliss-15` (15.9.2, Android 12L) and `bliss-14`
+  (14.10.3, Android 11), x86_64 FOSS Generic ISOs from SourceForge with the sizes and SHA-256 values above,
+  family `Bliss OS`, license `GPL-3.0`, kind `LegacyIso`. New test `bliss_os_entries_are_legacy_isos`.
+- **QEMU args:** `LaunchSpec.bliss_video` adds `-device virtio-gpu-pci,id=gpu0,xres=W,yres=H` beside
+  `-vga std` for Bliss only. In framed mode the VNC option gets `,display=gpu0` so the frame window shows
+  Android, not the std VGA text screen. `qmp.rs` has `screendump_ppm_device` for `device: gpu0`; the installer
+  captures both screens and uses the one with more light. New QEMU test `legacy_bliss_adds_virtio_gpu_beside_vga`.
+- **Installer:** Bliss variant in `legacy.rs`: boot menu Down×3 + Enter, hotkey `c`, gdisk No, `dos` label,
+  dismiss the "Restarting the installer" dialog, wait for the Choose Partition list and the Choose filesystem
+  screen, drive-name dialog (Enter skips; all three versions show it — Bliss 14 default `BlissOS`, 15/16
+  `BlissOS_`), format confirm No -> Left + Enter, OTA No -> Right + Enter, GRUB2 Yes -> Left + Enter. A separate
+  `bliss_dialog` check finds the Bliss dialogs (text on the middle row). The first Bliss 14 test stopped on the
+  OTA dialog because the flow skipped the drive-name step for 14; the screenshots showed the drive-name dialog,
+  and all Bliss versions now use it.
+- **CLI/GUI:** version names (`Bliss OS 16`, etc.), `Screen: 1280x800 at 240 dpi (virtio GPU)`, boot-menu
+  name `BlissOS` in manual-install messages, Bliss help/create text and GUI card text.
+- **Tests on DELL (KVM, QEMU 11.1.4, release CLI):** `cargo test --workspace` passed on jarvis (31 + 33 + 8
+  tests, 0 failed). `create Bliss16`, `create Bliss15` and `create Bliss14` each downloaded the ISO, installed
+  automatically to a 4.8 GB qcow2 disk and wrote the `installed` marker. Headless `start`: Bliss 16 = Android 13,
+  `Booted: yes`, 1280x800, 318 packages; Bliss 15 = Android 12, `Booted: yes`, 1280x800, 289 packages;
+  Bliss 14 = `running`, `Screen: 1280x800 at 240 dpi (virtio GPU)`, `Booted: still starting` because adb is off
+  by default (expected). Framed `start Bliss16`: screen stream on `127.0.0.1:5901`, VNC snapshot showed the
+  Android 13 lock screen at 1280x800, adb `sys.boot_completed=1`. Framed `start Bliss14`: screen stream on
+  `127.0.0.1:5901`, VNC snapshot at 100 s was black and at 155 s showed the Android 11 lock screen at 1280x800.
+- **Not tested:** window mode (SDL/GTK) with two GPUs, Windows/WHPX, UEFI for Bliss 15/14 (UEFI deferred).
+  Flutter on DELL (SDK at `~/.local/flutter`, 3.50.2 / Dart 3.14.2): `flutter pub get` passed (two newer-version
+  notices only), `flutter analyze --no-pub` is clean after removing two unnecessary braces in `models.dart`, and
+  `flutter test --no-pub` passed 37 tests with 3 skipped.
+- All test instances, ISOs, prebuilt images, screenshots and helper files were removed from DELL
+  `~/tmp/pd-bliss` and jarvis `/home/jarvis/tmp`.
 
 ## Next
-- Build per-app windows and flutter_rust_bridge (D-029), the companion app (Pocketdroid Link) from the
-  small v1 protocol, macOS build/test and QEMU bundling choice, and GPU acceleration (D-028) before 1.0
-  (D-040). Tray and desktop notifications are implemented and need a live desktop check.
+- Remaining 1.0 work: Android 10–15 images (D-040), macOS build/test and QEMU bundling choice, real release
+  bundles/installer checks from the 1.0 release prep above, and the final publish (only on explicit ask).
+  Link release APK signing (D-044) and the Link APK bundle wiring (D-045) are done; the signed APK is in
+  `dist/` (ignored). Phase 6 (per-app windows, companion app, tray/notifications) is done and committed
+  locally (`42bfd1e`); `flutter_rust_bridge` stays deferred (D-029 review).
+- Android 10–15 images (D-040): prebuilt Bliss OS ISOs (Android 11/12L/13) now install and boot in the legacy
+  BIOS path (D-046; see the Bliss OS entries section above); Bliss 16.9.7 also installs and boots in UEFI mode
+  (q35 + OVMF, GPT with ESP), UEFI is deferred. Android 14–15
+  still have no usable prebuilt image (Bliss 17/20 are alpha/paused), so building or another source is still
+  needed for them. LineageOS 20 image test (2026-12-20/21): stock image did not install or boot on Q35; Android
+  booted only with test-only workarounds (host-side super write + patched EFI grub.cfg cmdline + virtio-gpu-pci +
+  swiftshader).
 - Build own Android 10–15 LineageOS QEMU images (D-040): LineageOS 22.2 Android 15 and 21 Android 14 first,
   then 20 Android 13; research custom bring-up for Android 10–12. This needs a Linux build machine with
   64 GB RAM and 400 GB free storage for Android 14/15 (32 GB and 300 GB for Android 11+); the DELL cannot
@@ -922,12 +1177,21 @@ expand the 4.4–17 range plus experimental 1.6–4.0. Design and catalog source
   `roomservice.py` step fetched `device/virt/virtio_x86_64`, `device/virt/virtio-common`,
   `device/virt/virt-common`, `kernel/virt/virtio` and `prebuilts/bootmgr`
   (`.repo/local_manifests/roomservice.xml`), then `breakfast` succeeded (`BREAKFAST_EXIT=0`) and
-  `m -j2 otapackage` is now running (508 GiB used, 362 GiB free at the last check). A systemd user service
+  `m -j2 otapackage` ran until 12:03 EST on 2026-12-20, then failed at 43% (48488/110480) in host tool
+  `objtool`: `ld.lld: undefined symbol: __isoc23_strtol/__isoc23_strtoul/__isoc23_strtoull`. Cause:
+  `kernel/virt/virtio/tools/lib/subcmd/Makefile` replaced CFLAGS without the glibc 2.17 sysroot flags from
+  `HOSTCFLAGS`, so it compiled against Ubuntu 24.04 glibc headers and linked against old glibc. Patched that
+  Makefile locally to append `CFLAGS += $(HOSTCFLAGS)` (backup `Makefile.subcmd.orig`); resumed at 12:26 EST
+  in tmux `lineage20` with `resume-lineage20.sh` (skips the first repo sync, logs to `build.log`, same output
+  SHA-256 step). The fix worked: `objtool` built at 12:45 EST and the build continued; at 12:54 EST it was compiling
+  `hardware/interfaces` (1224/61993). The Telegram watcher service was started again after it exited at the
+  12:03 failure. A systemd user service
   on jarvis (`pocketdroid-lineage20-watch`, script `/home/jarvis/bin/pocketdroid-lineage20-watch`) watches
   the `lineage20` tmux session and sends one Telegram message with success or failure when it ends. Test
   on DELL KVM and ROG WHPX after the build, then pin SHA-256 and size in the catalog and host the images.
-- Phase 6 next: `flutter_rust_bridge` stays deferred for 1.0 (D-029 review), macOS build/test and QEMU
-  bundling choice, GPU acceleration (D-028), and the 1.0 release.
+- GPU hardware mode stays experimental and off by default after the 2026-12-20 re-test (D-028; no usable
+  hardware display yet on DELL or ROG).
 - CM-x86 13.0 needs a published SHA-256.
-- Finish with the 1.0 release: bump versions, remove or replace the hidden `v0.1.0` release, make the repo
-  public and build release assets (including hosted prebuilt old images if the user wants them).
+- Finish with the 1.0 release: build release assets with the signed Link APK bundled, remove or replace the
+  hidden `v0.1.0` release, make the repo public and publish (including hosted prebuilt old images if the
+  user wants them) only on explicit user ask.

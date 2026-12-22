@@ -22,6 +22,10 @@ pub const ANDROID_X86_SOURCEFORGE_REPO: &str = "https://sourceforge.net/projects
 pub const CM_X86_REPO: &str = "https://archive.org/details/sjarb_cm14.1r5";
 pub const CM_X86_LICENSE: &str = "Apache-2.0";
 
+/// Bliss OS FOSS Generic ISO releases hosted on SourceForge.
+pub const BLISS_OS_REPO: &str = "https://sourceforge.net/projects/blissos-x86/files/";
+pub const BLISS_OS_LICENSE: &str = "GPL-3.0";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     /// UEFI boot, two virtio qcow2 disks and UEFI variables inside a ZIP.
@@ -135,6 +139,75 @@ pub const IMAGES: &[ImageAsset] = &[
         notes: &[
             "Older LineageOS branch (Android 16)",
             "Try this if an app does not work on Android 17",
+        ],
+    },
+    ImageAsset {
+        version_id: "bliss-16",
+        family: "Bliss OS",
+        lineage: "16.9.7",
+        android: "13",
+        arch: "x86_64",
+        release_tag: "BlissOS16 FOSS Generic",
+        released: "2024-10-11",
+        file_name: "Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso",
+        url: "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download",
+        sha256: "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e",
+        size: 2_342_518_784,
+        recommended: false,
+        experimental: false,
+        kind: ImageKind::LegacyIso,
+        notes: &[
+            "Bliss OS 16.9.7 (Android 13), 64-bit FOSS build",
+            "Installs to the instance disk with the legacy BIOS installer when you create it",
+            "Android graphics use a virtio GPU at 1280x800 (the default screen shape)",
+            "No automatic setup: choose a home app on the first screen in the window; adb works after boot",
+            "No Google apps; archived image, no updates",
+        ],
+    },
+    ImageAsset {
+        version_id: "bliss-15",
+        family: "Bliss OS",
+        lineage: "15.9.2",
+        android: "12L",
+        arch: "x86_64",
+        release_tag: "BlissOS15 FOSS Generic",
+        released: "2024-10-11",
+        file_name: "Bliss-v15.9.2-x86_64-OFFICIAL-foss-20241011.iso",
+        url: "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-foss-20241011.iso/download",
+        sha256: "686d53f5f270ac2924430a88f9fb94085936a45fcff849044fade792fa39739b",
+        size: 2_019_557_376,
+        recommended: false,
+        experimental: false,
+        kind: ImageKind::LegacyIso,
+        notes: &[
+            "Bliss OS 15.9.2 (Android 12L), 64-bit FOSS build",
+            "Installs to the instance disk with the legacy BIOS installer when you create it",
+            "Android graphics use a virtio GPU at 1280x800 (the default screen shape)",
+            "No automatic setup: choose a home app on the first screen in the window; adb works after boot",
+            "No Google apps; archived image, no updates",
+        ],
+    },
+    ImageAsset {
+        version_id: "bliss-14",
+        family: "Bliss OS",
+        lineage: "14.10.3",
+        android: "11",
+        arch: "x86_64",
+        release_tag: "BlissOS14 FOSS Generic",
+        released: "2024-10-12",
+        file_name: "Bliss-v14.10.3-x86_64-OFFICIAL-foss-20241012.iso",
+        url: "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/Bliss-v14.10.3-x86_64-OFFICIAL-foss-20241012.iso/download",
+        sha256: "44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577",
+        size: 2_040_528_896,
+        recommended: false,
+        experimental: false,
+        kind: ImageKind::LegacyIso,
+        notes: &[
+            "Bliss OS 14.10.3 (Android 11), 64-bit FOSS build",
+            "Installs to the instance disk with the legacy BIOS installer when you create it",
+            "Android graphics use a virtio GPU at 1280x800 (the default screen shape)",
+            "No automatic setup: Android boots to the lock screen; USB debugging is off by default",
+            "No Google apps; archived image, no updates",
         ],
     },
     ImageAsset {
@@ -446,6 +519,7 @@ pub fn versions_for_arch(arch: &str) -> Vec<VersionInfo> {
         .map(|a| {
             let repo = match a.kind {
                 ImageKind::UefiQcow2Zip => IMAGE_REPO,
+                ImageKind::LegacyIso if a.family == "Bliss OS" => BLISS_OS_REPO,
                 ImageKind::LegacyIso if a.family == "CM-x86" => CM_X86_REPO,
                 ImageKind::LegacyIso if a.url.starts_with("https://sourceforge.net/") => {
                     ANDROID_X86_SOURCEFORGE_REPO
@@ -454,6 +528,7 @@ pub fn versions_for_arch(arch: &str) -> Vec<VersionInfo> {
             };
             let license = match a.kind {
                 ImageKind::UefiQcow2Zip => IMAGE_LICENSE,
+                ImageKind::LegacyIso if a.family == "Bliss OS" => BLISS_OS_LICENSE,
                 ImageKind::LegacyIso if a.family == "CM-x86" => CM_X86_LICENSE,
                 ImageKind::LegacyIso => ANDROID_X86_LICENSE,
             };
@@ -523,5 +598,22 @@ mod tests {
         let lin = v.iter().find(|v| v.id == "lineage-24.0").unwrap();
         assert_eq!(lin.kind, "disk");
         assert!(lin.automatic_setup);
+    }
+
+    #[test]
+    fn bliss_os_entries_are_legacy_isos() {
+        for id in ["bliss-16", "bliss-15", "bliss-14"] {
+            let a = find_image(id, "x86_64").unwrap_or_else(|| panic!("{id} missing"));
+            assert_eq!(a.family, "Bliss OS");
+            assert_eq!(a.kind, ImageKind::LegacyIso);
+            assert!(a.url.starts_with("https://sourceforge.net/projects/blissos-x86/"));
+        }
+        let v = versions_for_arch("x86_64");
+        let b = v.iter().find(|v| v.id == "bliss-16").unwrap();
+        assert_eq!(b.label, "Bliss OS 16.9.7 (Android 13)");
+        assert_eq!(b.kind, "iso");
+        assert_eq!(b.license, "GPL-3.0");
+        assert!(b.source.contains("BlissOS16 FOSS Generic"));
+        assert!(!b.automatic_setup);
     }
 }

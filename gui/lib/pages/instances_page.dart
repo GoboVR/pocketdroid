@@ -49,7 +49,7 @@ class _InstancesPageState extends State<InstancesPage> {
           context,
           title: 'Android was not installed',
           message:
-              '${outcome.message}\n\nStart ${instance.name} in a window and choose Installation in the Android-x86 boot menu. After the install finishes, tap Install Android on its card again.',
+              '${outcome.message}\n\nStart ${instance.name} in a window and choose Installation in the ${instance.bootMenuName} boot menu. After the install finishes, tap Install Android on its card again.',
         );
       } else {
         await showInfoDialog(
@@ -476,7 +476,7 @@ class _InstanceCard extends StatelessWidget {
                       ? Icons.tablet_mac
                       : Icons.desktop_windows,
                   text: instance.isLegacyIso
-                      ? 'Old image 800×600'
+                      ? instance.legacyScreenText
                       : '${instance.screenName} ${instance.width}×${instance.height}',
                 ),
                 if (!controller.prefs.simpleMode) ...[
