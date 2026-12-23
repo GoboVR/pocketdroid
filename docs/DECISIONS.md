@@ -526,7 +526,7 @@ still has LineageOS 23.2 and 24.0 only.
   Old images use 800×600, have no Google apps and no automatic setup. Windows legacy boot/installer timing
   is covered by D-036; macOS is untested.
 
-## D-036 — Legacy BIOS images on Windows WHPX use the Westmere CPU model (2026-12-19)
+## D-036 — Legacy BIOS images on Windows WHPX use a host-matched CPU model (2026-12-19, updated 2026-12-22)
 **Test finding.** On the ROG (Windows 11, QEMU 11.1.0, WHPX) the old Android-x86 installer kernel stopped
 with `WHPX: Unexpected VP exit code 4` after the install menu when the legacy QEMU args used `-cpu host`
 (and with `-cpu max`). QMP tests showed `-cpu qemu64`, `-cpu Westmere` and `-cpu Nehalem` stay up after the
@@ -538,6 +538,12 @@ and CPU-model workarounds.
   tests pass with it).
 - **Consequences:** old BIOS images work on Windows WHPX. Westmere lacks only very new CPU features these
   images do not use, and QEMU may print a harmless `arat` feature warning. macOS legacy timing is untested.
+- **Update (2026-12-22, LineageOS TV):** On the AMD Ryzen ROG, `-cpu Westmere` lets the TV kernel boot but
+  32-bit user processes crash with SIGSEGV (`boringssl_self_test32` → `reboot,boringssl-self-check-failed`;
+  `zygote_secondary` crash loop). `-cpu EPYC` under WHPX fixes the 32-bit processes, and the installed
+  LineageOS TV 21.0 disk boots to the Android TV setup screen (`Searching for accessories...`).
+  `build_legacy_args` now uses `-cpu EPYC` when `PROCESSOR_IDENTIFIER` reports an AMD host
+  (`AuthenticAMD`/`AMD64`) and keeps `-cpu Westmere` otherwise. TCG still uses `-cpu max`.
 
 ## D-037 — Keep the repository private; first public release is 1.0 (2026-12-19)
 **User instruction.** Do not make Pocketdroid public yet. When the project is finished, publish the first
@@ -548,6 +554,9 @@ release as **1.0**.
   hidden by the private repository and must be removed or replaced before 1.0 is published.
 - **Consequences:** existing public links and release asset URLs stop working while the repo is private.
   The user decides when the repo becomes public again.
+- **Update (2026-12-23):** by user instruction, `main` was pushed, release `v0.1.0` and its tag were
+  deleted, the repo was made public, and release `v1.0.0` was published with the built Linux/Windows
+  assets and the bundled signed Link APK.
 
 ## D-038 — Apps page uses adb and lists user apps by package name (2026-12-19, Phase 6 start)
 **Start of the next GUI features.** The GUI gets an Apps page and the CLI gets matching commands.
@@ -798,3 +807,43 @@ The final v1 (`docs/LINK_PROTOCOL.md`) keeps only data that adb cannot read well
 - **UI/CLI:** Bliss version names (`Bliss OS 16`), `Bliss OS 1280×800` card text, boot-menu name `BlissOS`
   in manual-install messages, help text, and `Screen: 1280x800 at 240 dpi (virtio GPU)` in status.
 - **Tests:** see `docs/STATUS.md` (DELL KVM, 2026-12-21).
+
+## D-047 — Lower the 1.0 scope: no macOS, no bundled QEMU, look for Android 10/14–15 images (2026-12-21)
+**User decisions on the open 1.0 items.** These change the 1.0 scope in D-040. They do not block the 1.0
+release.
+- **macOS:** not needed and probably never made. The README says macOS is not supported and no macOS build
+  is planned. The macOS folder stays in the repo, and the README tells people that if they have a Mac, they
+  can work on macOS and send changes. No macOS release asset is planned.
+- **QEMU bundling:** no. Pocketdroid does not bundle QEMU; users install it with `pocketdroid install-qemu`
+  (winget, Homebrew, or their Linux package manager). This keeps the release small and avoids shipping and
+  updating QEMU. The README says this.
+- **Android 10 and 14–15 images:** wait, and look for working images. No usable prebuilt image or free build
+  machine exists. The README asks people who have a working image to contact `GoboWasTaken` on Discord.
+  1.0 already covers Android 17/16 (LineageOS 24.0/23.2), Android 11–13 (Bliss OS 14–16) and old Android
+  versions (Android-x86 1.6–9.0, CM-x86 14.1). The LineageOS 20 (Android 13) build stays as a test result and
+  is not in the catalog.
+- **Consequences:** the remaining 1.0 work is push, remove or replace the hidden `v0.1.0` release, make
+  the repo public and publish release 1.0 with the built Linux and Windows assets, only on explicit user ask.
+  macOS, QEMU bundling and Android 10/14–15 images can wait for after 1.0.
+
+## D-048 — Add LineageOS TV 21.0 (Android 14) as a manual-install ISO (2026-12-22)
+**User asked to add TV images, with the note that not every Android version needs one.**
+- **Image:** LineageOS TV x86 21.0, `lineage-21.0-20260331-UNOFFICIAL-x86_64_tv-signed.iso` (Android 14,
+  x86_64, 2,630,580,224 bytes, SHA-256 `29c44bb7bb0cb6531a11e3778377c985c4c96b881b2666fba3901e4c21d67bc2`)
+  from `https://sourceforge.net/projects/lineageos-tv-x86/`. Only Android 14 is published there, so the
+  catalog has one TV entry (`lineage-tv-21.0`, family `LineageOS TV`). The AndroidTV-x86_64 (MRDTeam)
+  images were not added: SourceForge labels that project as a 30-day trial with restrictions.
+- **Boot and install:** the ISO uses legacy BIOS GRUB with `Try LineageOS 21.0` and `Install LineageOS 21.0`.
+  `Install` boots a live desktop with an `Install BlissOS` icon, which opens the graphical Calamares
+  installer (GRUB or None bootloader, Erase disk / Manual partitioning, data image, Summary, Install).
+- **No automatic install:** the old text installer in `legacy.rs` does not match Calamares, so TV entries skip
+  `auto_install_legacy`. `create` still downloads and checks the ISO; the message and CLI/GUI text tell the
+  user to start it in a window and install by hand. The Calamares summary on the ROG (WHPX) showed an MSDOS
+  (MBR) ext4 partition with the boot flag and GRUB on `/dev/sda`, which `legacy_installed` recognizes on the
+  next start. The manual install was finished on the ROG, and the installed disk boots to the Android TV
+  setup screen (`Searching for accessories...`) with `-cpu EPYC` on WHPX (D-036 update). With `-cpu Westmere`
+  on the AMD host, 32-bit `boringssl_self_test32` crashed and rebooted before `on init`. No prebuilt image is
+  saved for TV.
+- **UI/CLI:** family name `LineageOS TV`, version name `LineageOS TV 21.0`, card text
+  `LineageOS TV 1280×800`, boot-menu name `LineageOS TV` in manual-install messages, and updated help text.
+- **Tests:** see `docs/STATUS.md`.

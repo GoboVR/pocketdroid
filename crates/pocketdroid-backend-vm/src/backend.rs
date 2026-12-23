@@ -217,19 +217,27 @@ impl VmBackend {
         if mbr_ok {
             if let Ok(mbr) = fs::read(&mbr_probe) {
                 if let Some(lba) = mbr_linux_bootable_lba(&mbr) {
-                    let skip = lba.to_string();
+                    // `qemu-img dd` cannot skip inside a qcow2 file (QEMU 11 on Windows says
+                    // "cannot skip to specified offset"). Read from the start up to the
+                    // partition's ext superblock and cut the partition out in memory instead.
                     let of_part = format!("of={}", part_probe.display());
+                    let count = format!("count={}", lba.saturating_add(3));
                     let part_ok = Command::new(&qemu_img)
                         .args([
                             "dd", "-f", "qcow2", "-O", "raw", &if_disk, &of_part, "bs=512",
-                            &format!("skip={skip}"), "count=3",
+                            &count,
                         ])
                         .output()
                         .map(|out| out.status.success())
                         .unwrap_or(false);
                     if part_ok {
                         if let Ok(part) = fs::read(&part_probe) {
-                            installed = ext_superblock_magic(&part);
+                            if let Some(offset) = usize::try_from(lba.saturating_mul(512)).ok() {
+                                installed = part
+                                    .get(offset..)
+                                    .map(ext_superblock_magic)
+                                    .unwrap_or(false);
+                            }
                         }
                     }
                 }
@@ -251,25 +259,43 @@ impl VmBackend {
     ) -> Result<SetupOutcome> {
         let asset = catalog::find_image(&cfg.version_id, &cfg.arch);
         let dir = self.store.instance_dir(&cfg.id);
+        if self.legacy_installed(&cfg.id) {
+            if !cfg.pre_setup_done {
+                cfg.pre_setup_done = true;
+                let _ = save_instance(&self.store, cfg);
+            }
+            let message = if cfg.version_id.starts_with("lineage-tv-") {
+                format!(
+                    "{} is installed. Start it in a window and finish the first TV setup screens once.",
+                    cfg.name
+                )
+            } else {
+                format!(
+                    "{} is installed. It is an old Android image: start it in a window and finish the Android welcome screen once.",
+                    cfg.name
+                )
+            };
+            return Ok(SetupOutcome { done: true, message });
+        }
+        if cfg.version_id.starts_with("lineage-tv-") {
+            // LineageOS TV uses the BlissOS graphical installer (Calamares), not the text
+            // installer in legacy.rs. Download the ISO now; the user installs it in a window.
+            cfg.pre_setup_done = false;
+            let _ = save_instance(&self.store, cfg);
+            return Ok(SetupOutcome {
+                done: false,
+                message: format!(
+                    "Start \"{}\" in a window and choose Install LineageOS 21.0 in the boot menu. On the desktop, open Install BlissOS, choose GRUB and Erase disk, then Install and Finish. Start it again after the install; Pocketdroid will boot the installed disk.",
+                    cfg.name
+                ),
+            });
+        }
         let prebuilt = asset.map(|a| {
             (
                 self.image_dir(a),
                 ready_image::LegacyPrebuilt::for_asset(a, cfg.storage_gb),
             )
         });
-        if self.legacy_installed(&cfg.id) {
-            if !cfg.pre_setup_done {
-                cfg.pre_setup_done = true;
-                let _ = save_instance(&self.store, cfg);
-            }
-            return Ok(SetupOutcome {
-                done: true,
-                message: format!(
-                    "{} is installed. It is an old Android image: start it in a window and finish the Android welcome screen once.",
-                    cfg.name
-                ),
-            });
-        }
         if let Some((base, meta)) = &prebuilt {
             if ready_image::legacy_install(base, &dir, meta).unwrap_or(false) {
                 progress(ProgressEvent::Step(
@@ -311,11 +337,7 @@ impl VmBackend {
                 cfg.updated_at = now_unix();
                 let _ = save_instance(&self.store, cfg);
                 let _ = self.reset_legacy_disk(cfg);
-                let menu = if cfg.version_id.starts_with("bliss-") {
-                    "BlissOS"
-                } else {
-                    "Android-x86"
-                };
+                let menu = crate::legacy::menu_name(&cfg.version_id);
                 Ok(SetupOutcome {
                     done: false,
                     message: format!(
@@ -1645,6 +1667,25 @@ mod tests {
     use super::*;
     use crate::catalog;
     use crate::ready_image::{self, ReadyImage, READY_FILES};
+
+    #[test]
+    fn legacy_disk_probe_reads_ext_magic_at_partition_lba() {
+        let mut mbr = vec![0u8; 512];
+        mbr[0] = 0xFA;
+        mbr[510] = 0x55;
+        mbr[511] = 0xAA;
+        mbr[446] = 0x80;
+        mbr[450] = 0x83;
+        mbr[454..458].copy_from_slice(&2048u32.to_le_bytes());
+        let lba = mbr_linux_bootable_lba(&mbr).unwrap();
+        let mut disk = vec![0u8; (lba as usize + 3) * 512];
+        disk[..512].copy_from_slice(&mbr);
+        let part = &mut disk[(lba as usize) * 512..];
+        assert!(!ext_superblock_magic(part));
+        part[1080] = 0x53;
+        part[1081] = 0xEF;
+        assert!(ext_superblock_magic(part));
+    }
 
     #[test]
     fn legacy_disk_probe_needs_boot_code_and_ext_filesystem() {

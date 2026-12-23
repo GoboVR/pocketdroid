@@ -206,12 +206,22 @@ class InstanceInfo {
   /// Bliss OS images (Android 11-13) use the legacy BIOS installer too.
   bool get isBliss => version.startsWith('bliss-');
 
+  /// LineageOS TV images use the BlissOS graphical installer and install by hand.
+  bool get isTv => version.startsWith('lineage-tv-');
+
   /// Boot menu name shown in manual-install help text.
-  String get bootMenuName => isBliss ? 'BlissOS' : 'Android-x86';
+  String get bootMenuName => isBliss
+      ? 'BlissOS'
+      : isTv
+      ? 'LineageOS TV'
+      : 'Android-x86';
 
   /// Screen text on the instance card for legacy ISO images.
-  String get legacyScreenText =>
-      isBliss ? 'Bliss OS $width×$height' : 'Old image 800×600';
+  String get legacyScreenText => isBliss
+      ? 'Bliss OS $width×$height'
+      : isTv
+      ? 'LineageOS TV $width×$height'
+      : 'Old image 800×600';
 
   /// The 4.4 and 5.1 Android-x86 ISOs are 32-bit x86 images even though QEMU x86_64 runs them.
   String get archName {
@@ -222,6 +232,9 @@ class InstanceInfo {
   }
 
   String get versionName {
+    if (version.startsWith('lineage-tv-')) {
+      return 'LineageOS TV ${version.substring('lineage-tv-'.length)}';
+    }
     if (version.startsWith('lineage-')) {
       return 'LineageOS ${version.substring('lineage-'.length)}';
     }

@@ -212,6 +212,20 @@ pub fn build_args(s: &LaunchSpec) -> Vec<String> {
 
 /// Old Android-x86 / CM-x86 images (D-035): SeaBIOS (no UEFI files), i440fx `pc` machine,
 /// IDE disk and CD-ROM, standard VGA and an e1000 NIC. Android-x86 kernels have no virtio-gpu.
+/// Host CPU description used to pick the WHPX CPU model for legacy BIOS guests.
+/// Windows sets `PROCESSOR_IDENTIFIER`; other systems have no WHPX.
+fn host_identifier() -> String {
+    std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default()
+}
+
+fn whpx_cpu_for_host(identifier: &str) -> &'static str {
+    if identifier.contains("AuthenticAMD") || identifier.starts_with("AMD64") {
+        "EPYC"
+    } else {
+        "Westmere"
+    }
+}
+
 fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     push_all(&mut a, &["-name", &format!("pocketdroid-{}", s.marker)]);
@@ -221,8 +235,11 @@ fn build_legacy_args(s: &LaunchSpec) -> Vec<String> {
         "tcg" => push_all(&mut a, &["-cpu", "max"]),
         // QEMU 11.1 WHPX can stop the guest CPU with "Unexpected VP exit code 4" when
         // `-cpu host` runs the old BIOS installer kernel (seen on the ROG). Westmere has
-        // the 64-bit and SSE features these images need and runs under WHPX.
-        "whpx" => push_all(&mut a, &["-cpu", "Westmere"]),
+        // the 64-bit and SSE features these images need and runs under WHPX on Intel.
+        // On an AMD host, Westmere makes 32-bit user processes SIGSEGV under WHPX
+        // (LineageOS TV: boringssl_self_test32 and zygote_secondary); EPYC matches the
+        // AMD host and fixes them (D-036, D-048).
+        "whpx" => push_all(&mut a, &["-cpu", whpx_cpu_for_host(&host_identifier())]),
         _ => push_all(&mut a, &["-cpu", "host"]),
     }
     push_all(&mut a, &["-m", &s.ram_mb.to_string()]);
@@ -745,5 +762,12 @@ mod tests {
         let line = build_args(&s).join(" ");
         assert!(line.contains("-machine pc"));
         assert!(line.contains("-cpu Westmere"));
+    }
+
+    #[test]
+    fn legacy_whpx_picks_epyc_on_amd_host() {
+        assert_eq!(whpx_cpu_for_host("AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD"), "EPYC");
+        assert_eq!(whpx_cpu_for_host("Intel64 Family 6 Model 158 Stepping 10, GenuineIntel"), "Westmere");
+        assert_eq!(whpx_cpu_for_host(""), "Westmere");
     }
 }

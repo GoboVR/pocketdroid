@@ -989,8 +989,10 @@ LineageOS 24.0 `virtio_x86_64` (SHA-256 `bb045088…`, same as the catalog entry
   24.0`, `Desktop 1280×800`, `Stopped`, `Setup done`) and the core warning banner from `doctor`. The GUI was
   closed after the check; the temp bundle, test home and screenshot were removed. The GUI used its bundled
   `pocketdroid` next to it. No buttons were clicked.
-- **Remaining release steps (only on explicit user ask):** remove or replace the hidden `v0.1.0` release; make
-  the repo public and publish release 1.0. No commit, push or publish is done now.
+- **Local commit:** the 1.0 prep, Bliss OS work and these docs are committed locally as `661c0aa` (2026-12-21).
+  Nothing is pushed or published.
+- **Remaining release steps (only on explicit user ask):** push `main`, remove or replace the hidden `v0.1.0`
+  release, make the repo public and publish release 1.0 with the built Linux and Windows assets.
 
 ## LineageOS 20 image test (2026-12-20/21, DELL KVM, Q35, 4 GB RAM, QEMU 11.1.4)
 Goal: boot the finished LineageOS 20 (`virtio_x86_64`, Android 13) image in a VM and check the basics.
@@ -1141,20 +1143,56 @@ Implementation of the research above (D-046).
 - All test instances, ISOs, prebuilt images, screenshots and helper files were removed from DELL
   `~/tmp/pd-bliss` and jarvis `/home/jarvis/tmp`.
 
+## LineageOS TV 21.0 (Android 14) test (2026-12-22, ROG WHPX, QEMU 11.1.0)
+Goal: add TV images to the catalog without needing every Android version.
+- **Image:** LineageOS TV x86 21.0 `lineage-21.0-20260331-UNOFFICIAL-x86_64_tv-signed.iso` (SourceForge
+  `lineageos-tv-x86`), 2,630,580,224 bytes. Downloaded on the ROG; SHA-256
+  `29c44bb7bb0cb6531a11e3778377c985c4c96b881b2666fba3901e4c21d67bc2` matched the published `.sha256sum`
+  file. Only Android 14 is published there, so the catalog has one TV entry (`lineage-tv-21.0`).
+- **Boot:** legacy BIOS GRUB menu showed `Try LineageOS 21.0`, `Install LineageOS 21.0`, `Advanced options`
+  and `Power options`, with a 30-second countdown (Down + Enter opens Install). The Install entry booted a
+  1280×720 live desktop with `HOW_TO_USE.png`, `Install BlissOS`, `Monitor Settings` and `README` icons.
+  Choosing `Install BlissOS` opened Calamares.
+- **Installer screens:** first a bootloader dialog (`GRUB` / `None`; GRUB was chosen), then the BlissOS
+  Installer Welcome page, Partitions (Erase disk / Manual partitioning, `QEMU HARDDISK 16.00 GiB (/dev/sda)`),
+  a `Create a EXT4 data.img instead?` question (`No` chosen), and the Summary. The Summary showed: create an
+  MSDOS partition table on `/dev/sda`, one 16383 MiB ext4 partition with boot flag, install BlissOS, install
+  GRUB on `/dev/sda`. This matches `legacy_installed` detection (MBR bootable ext4).
+- **Install and boot (completed 2026-12-22, ROG WHPX):** the manual Calamares install finished; Pocketdroid
+  detected the installed disk (`TVTest is installed...`) and started the VM. The installed system first failed
+  before `on init`: with `-cpu Westmere` on the AMD host, 32-bit `boringssl_self_test32` got SIGSEGV and
+  triggered `reboot,boringssl-self-check-failed`; `/dev/binder` was never mounted and Android services aborted.
+  With `-cpu EPYC` under WHPX, all 32-bit processes work (self-tests exit 0, `zygote_secondary` stays up),
+  `/dev/binder` is mounted, `sys.boot_completed=1` is reached in about 54 s guest time, and a QMP screenshot
+  showed the Android TV setup screen `Searching for accessories...`. `qemu.rs` now picks `EPYC` for AMD hosts
+  and `Westmere` otherwise (D-036 update). TCG with `-cpu max` also passes the 32-bit tests and boots (slower).
+  Automatic install is not supported for TV; `legacy.rs` skips it and the messages tell the user to install by
+  hand. The ISO/installer were tested on ROG WHPX only, not Linux KVM. ROG test files and jarvis temp files
+  were removed after the test.
+- **Not added:** AndroidTV-x86_64 (MRDTeam) ATV9/11/13/14 ISOs. SourceForge lists that project as a 30-day
+  trial with use limits; it is not a free image for the catalog.
+
 ## Next
-- Remaining 1.0 work: Android 10–15 images (D-040), macOS build/test and QEMU bundling choice, real release
-  bundles/installer checks from the 1.0 release prep above, and the final publish (only on explicit ask).
-  Link release APK signing (D-044) and the Link APK bundle wiring (D-045) are done; the signed APK is in
-  `dist/` (ignored). Phase 6 (per-app windows, companion app, tray/notifications) is done and committed
-  locally (`42bfd1e`); `flutter_rust_bridge` stays deferred (D-029 review).
-- Android 10–15 images (D-040): prebuilt Bliss OS ISOs (Android 11/12L/13) now install and boot in the legacy
-  BIOS path (D-046; see the Bliss OS entries section above); Bliss 16.9.7 also installs and boots in UEFI mode
-  (q35 + OVMF, GPT with ESP), UEFI is deferred. Android 14–15
-  still have no usable prebuilt image (Bliss 17/20 are alpha/paused), so building or another source is still
-  needed for them. LineageOS 20 image test (2026-12-20/21): stock image did not install or boot on Q35; Android
-  booted only with test-only workarounds (host-side super write + patched EFI grub.cfg cmdline + virtio-gpu-pci +
-  swiftshader).
-- Build own Android 10–15 LineageOS QEMU images (D-040): LineageOS 22.2 Android 15 and 21 Android 14 first,
+- **1.0 published (2026-12-23, user ask):** `main` was pushed, the hidden `v0.1.0` release and tag were
+  deleted, the repository `GoboVR/pocketdroid` was made public, and release `v1.0.0` was published with the
+  built Linux/Windows assets (tar.gz + sha256, ZIP + sha256, `Pocketdroid-Setup.exe`), each with the signed
+  Link APK bundled. The LineageOS TV additions (D-048) and the WHPX CPU fix (D-036 update) are in that
+  release. Nothing of the 1.0 checklist is left.
+- **Scope lowered (D-047, user decisions 2026-12-21):** these wait after 1.0 and are not 1.0 blockers:
+  - **macOS:** not needed and probably never made. The README says macOS is not supported and no macOS build
+    is planned; it tells people with a Mac that they can work on macOS and send changes.
+  - **QEMU bundling:** no. Users install QEMU with `pocketdroid install-qemu`; Pocketdroid does not bundle it.
+  - **Android 10 and 14–15 images:** wait and look for images. LineageOS TV 21.0 now adds a manual-install
+    Android 14 TV image (D-048); Android 10 and phone/tablet Android 14–15 are still wanted. The README asks
+    people who have a working image to contact `GoboWasTaken` on Discord.
+- Android 10–15 images (D-040, changed by D-047): prebuilt Bliss OS ISOs (Android 11/12L/13) now install and
+  boot in the legacy BIOS path (D-046; see the Bliss OS entries section above); Bliss 16.9.7 also installs and
+  boots in UEFI mode (q35 + OVMF, GPT with ESP), UEFI is deferred. Android 14–15 still have no usable prebuilt
+  image (Bliss 17/20 are alpha/paused), so we are looking for images. LineageOS 20 image test (2026-12-20/21):
+  stock image did not install or boot on Q35; Android booted only with test-only workarounds (host-side super
+  write + patched EFI grub.cfg cmdline + virtio-gpu-pci + swiftshader). Not in the catalog.
+- Build own Android 10–15 LineageOS QEMU images (D-040, deferred by D-047): kept here for later reference only.
+  LineageOS 22.2 Android 15 and 21 Android 14 first,
   then 20 Android 13; research custom bring-up for Android 10–12. This needs a Linux build machine with
   64 GB RAM and 400 GB free storage for Android 14/15 (32 GB and 300 GB for Android 11+); the DELL cannot
   build them. GitHub Actions standard hosted runners are too small; the user wants no spending, so no paid

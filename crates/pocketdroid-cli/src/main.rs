@@ -226,12 +226,8 @@ fn run(cli: Cli) -> Result<()> {
                 if cfg.media == "iso" {
                     if no_setup {
                         println!("Installation was skipped. Run `pocketdroid setup \"{}\"` to install it automatically, or start it in a window and use the Installation menu.", cfg.name);
-                    } else if !setup_done {
-                        let menu = if cfg.version_id.starts_with("bliss-") {
-                            "BlissOS"
-                        } else {
-                            "Android-x86"
-                        };
+                    } else if !setup_done && !cfg.version_id.starts_with("lineage-tv-") {
+                        let menu = pocketdroid_backend_vm::legacy::menu_name(&cfg.version_id);
                         println!("Automatic installation did not finish. Start it in a window and use the {menu} Installation menu.");
                     }
                 } else if no_setup {
@@ -546,12 +542,21 @@ fn cmd_start(
     }
     if cfg.media == "iso" {
         let bliss = cfg.version_id.starts_with("bliss-");
+        let tv = cfg.version_id.starts_with("lineage-tv-");
         if !cfg.pre_setup_done {
-            let menu = if bliss { "BlissOS" } else { "Android-x86" };
-            println!("This old Android image opens the {menu} Installation menu in the window.");
-            println!("Choose Installation to install it to the virtual disk, or run `pocketdroid setup \"{}\"`.", cfg.name);
+            let menu = pocketdroid_backend_vm::legacy::menu_name(&cfg.version_id);
+            if tv {
+                println!("This LineageOS TV image opens the {menu} boot menu in the window.");
+                println!("Choose Install LineageOS 21.0, then open Install BlissOS on the desktop to install it to the virtual disk.");
+            } else {
+                println!("This old Android image opens the {menu} Installation menu in the window.");
+                println!("Choose Installation to install it to the virtual disk, or run `pocketdroid setup \"{}\"`.", cfg.name);
+            }
         }
-        if bliss {
+        if tv {
+            println!("LineageOS TV: after the install, start it again and finish the TV setup in the window.");
+            println!("For adb, turn on USB debugging in Settings, then Allow this computer.");
+        } else if bliss {
             println!("Bliss OS: choose a home app (or finish the first screens) once in the window.");
             println!("Bliss OS 15 and 16 have adb ready after boot. On Bliss OS 14, turn on USB debugging:");
             println!("Settings > System > Developer options > USB debugging, and tap Allow.");

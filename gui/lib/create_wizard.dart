@@ -151,6 +151,7 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
     final versions = c.versions;
     final selectedVersion = versions.where((v) => v.id == _versionId);
     final isIso = selectedVersion.isNotEmpty && selectedVersion.first.kind == 'iso';
+    final isTv = selectedVersion.isNotEmpty && selectedVersion.first.id.startsWith('lineage-tv-');
     return Form(
       key: _formKey,
       child: Column(
@@ -387,7 +388,9 @@ class _CreateWizardPageState extends State<CreateWizardPage> {
                         : 'Set up Android automatically',
                   ),
                   subtitle: Text(
-                    isIso
+                    isTv
+                        ? 'Downloads the ISO once. LineageOS TV installs by hand: start it in a window, pick Install LineageOS 21.0, open Install BlissOS, choose GRUB and Erase disk, then Install and Finish.'
+                        : isIso
                         ? 'Downloads the ISO, installs Android to the virtual disk with the legacy BIOS installer and finishes the first setup. Takes a few minutes on first use. Turn it off to install by hand in a window.'
                         : 'Finishes the welcome screen, turns on USB debugging and applies the choices above. Takes a few minutes on first use.',
                   ),

@@ -27,7 +27,7 @@ class HelpPage extends StatelessWidget {
                 icon: Icons.phone_android,
                 title: 'What is Pocketdroid?',
                 body:
-                    'Pocketdroid runs LineageOS and old Android-x86/CM-x86 versions (Android) in a virtual machine on your PC. Each Android is separate and has its own apps and data. It is free, has no ads and sends no information anywhere.',
+                    'Pocketdroid runs LineageOS, LineageOS TV, Bliss OS and old Android-x86/CM-x86 versions (Android) in a virtual machine on your PC. Each Android is separate and has its own apps and data. It is free, has no ads and sends no information anywhere.',
               ),
               _HelpCard(
                 icon: Icons.auto_fix_high,
@@ -43,9 +43,9 @@ class HelpPage extends StatelessWidget {
               ),
               _HelpCard(
                 icon: Icons.history,
-                title: 'Old Android images (Bliss OS 14-16, Android-x86 4.4-9.0, 1.6-4.3)',
+                title: 'Old Android and TV images (Bliss OS 14-16, LineageOS TV, Android-x86 4.4-9.0, 1.6-4.3)',
                 body:
-                    'Old images use Bliss OS, Android-x86 or CM-x86 ISO files with legacy BIOS boot. Android-x86 and CM-x86 use 800x600 graphics; Bliss OS uses a virtio GPU at 1280x800. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the BlissOS or Android-x86 boot menu. Old images have no automatic welcome screen setup: finish the first screens once in the window and turn on USB debugging by hand (Bliss OS 15 and 16 have adb ready after boot). Experimental builds may not boot.',
+                    'Old images use Bliss OS, LineageOS TV, Android-x86 or CM-x86 ISO files with legacy BIOS boot. Android-x86 and CM-x86 use 800x600 graphics; Bliss OS uses a virtio GPU at 1280x800. Create downloads the ISO once and installs Android to the virtual disk. If the automatic install does not finish, the card shows Not installed and an Install Android button; start the instance in a window and choose Installation in the BlissOS or Android-x86 boot menu. LineageOS TV 21.0 (Android 14) installs by hand: start it in a window, pick Install LineageOS 21.0, open Install BlissOS, choose GRUB and Erase disk, then Install and Finish. Old images have no automatic welcome screen setup: finish the first screens once in the window and turn on USB debugging by hand (Bliss OS 15 and 16 have adb ready after boot). Experimental builds may not boot.',
               ),
               _HelpCard(
                 icon: Icons.apps,
@@ -81,7 +81,7 @@ class HelpPage extends StatelessWidget {
                 icon: Icons.info_outline,
                 title: 'About',
                 body:
-                    'Pocketdroid is free software under the GPL-3.0-or-later license. It uses QEMU, LineageOS and Android-x86/CM-x86 images. This app is AI-assisted and lightly reviewed by a human; read the license and test it in a sandbox first if you need strong safety.',
+                    'Pocketdroid is free software under the GPL-3.0-or-later license. It uses QEMU, LineageOS, LineageOS TV and Android-x86/CM-x86 images. This app is AI-assisted and lightly reviewed by a human; read the license and test it in a sandbox first if you need strong safety.',
               ),
             ],
           ),

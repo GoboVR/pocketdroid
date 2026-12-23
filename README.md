@@ -21,17 +21,16 @@ link and use without a terminal.
 
 ## Status
 
-GitHub release `v0.1.0` (2026-12-19) is published with the Linux and Windows installers. It covers Phases 1–4:
-the Rust core and CLI, the QEMU backend on Windows/Linux, automatic pre-setup, the Flutter desktop GUI,
-one-click installers, QEMU setup and reusable ready images.
-
-The working tree adds Phase 5 and later work: screen shapes and the phone/tablet frame window, old Android
+GitHub release `v1.0.0` (2026-12-23) is published with the Linux and Windows downloads. It includes the Rust
+core and CLI, the QEMU backend on Windows/Linux, automatic pre-setup, the Flutter desktop GUI, one-click
+installers, QEMU setup, reusable ready images, screen shapes and the phone/tablet frame window, old Android
 images (4.4–9.0 with legacy BIOS + ISO boot, CM-x86 14.1 and experimental 1.6–4.3), apps and add-ons, tray
-and notifications, per-app windows, Bliss OS 14–16, and the signed Pocketdroid Link companion app (D-044).
-Automatic install is tested on every catalog entry on Linux (KVM), and the app also runs on a Windows 11
-handheld (WHPX). Version `1.0.0` release preparation is committed locally; release 1.0 is not published yet
-(D-045). macOS is not supported and no macOS build is planned (D-047). Android 10 and 14–15 have no working
-image yet; we are looking for images (D-047). See [docs/STATUS.md](docs/STATUS.md) for what works now.
+and notifications, per-app windows, Bliss OS 14–16, LineageOS TV 21.0 (Android 14) and the signed Pocketdroid
+Link companion app (D-044). Automatic install is tested on every automatic catalog entry on Linux (KVM),
+and the app also runs on a Windows 11 handheld (WHPX). The earlier `v0.1.0` release was removed. macOS is not
+supported and no macOS build is planned (D-047). LineageOS TV 21.0 is a manual-install image (D-048);
+Android 10 and phone/tablet Android 14–15 still have no working image, and we are looking for them (D-047).
+See [docs/STATUS.md](docs/STATUS.md) for what works now.
 
 ## Install
 
@@ -63,9 +62,9 @@ QEMU or the UEFI firmware is missing it asks on the terminal before running your
 dnf or zypper) with sudo or pkexec. `pocketdroid doctor` checks the PC and points to it when QEMU is missing or
 incomplete.
 
-**Release assets:** release `v0.1.0` has the default download names
+**Release assets:** release `v1.0.0` has the default download names
 `pocketdroid-linux-x86_64.tar.gz` (+ `.sha256`), `pocketdroid-windows-x64.zip` (+ `.sha256`) and
-`Pocketdroid-Setup.exe`, so the links above work. Release 1.0 assets use the same names and also bundle the
+`Pocketdroid-Setup.exe`, so the links above work. The assets also bundle the
 signed Pocketdroid Link APK as `pocketdroid-link.apk` beside the CLI in the Linux archive, Windows ZIP and
 Setup.exe. Build new assets with `installers/linux/build-bundle.sh`, `installers/windows/build-bundle.ps1`
 and Inno Setup (`installers/windows/pocketdroid.iss`). Both bundle scripts need the signed Link APK
@@ -121,7 +120,7 @@ theme, time zone and storage copy the ready image and are ready right away, with
 another automatic setup. A different image or setting misses the cache and runs the normal setup once
 (D-032 in [docs/DECISIONS.md](docs/DECISIONS.md)).
 
-### Bliss OS and old Android images (4.4–9.0, experimental 1.6–4.3)
+### Bliss OS, LineageOS TV and old Android images (4.4–9.0, experimental 1.6–4.3)
 
 Older Android versions use ISO images with legacy BIOS boot. **Bliss OS** 16.9.7 (Android 13), 15.9.2
 (Android 12L) and 14.10.3 (Android 11) are prebuilt FOSS Generic x86_64 ISOs from SourceForge:
@@ -132,9 +131,17 @@ the Android screen. Bliss 15 and 16 have adb ready after boot; Bliss 14 boots to
 USB debugging turned on by hand. The Bliss images are archived builds without Google apps and get no
 updates.
 
+**LineageOS TV** 21.0 (Android 14, Android TV interface) is a signed community ISO from SourceForge:
+`pocketdroid create "<name>" --version lineage-tv-21.0` downloads the ISO once with SHA-256 check. It
+installs by hand: start it in a window, pick **Install LineageOS 21.0** in the boot menu, open **Install
+BlissOS** on the desktop, then choose **GRUB** and **Erase disk**, and click **Install** and **Finish**.
+Start it again after the install; Pocketdroid boots the installed disk. The manual install and first boot
+were tested on Windows WHPX; the first boot shows the Android TV setup screen. This is an alpha build
+without Google apps and has no automatic setup; turn on USB debugging by hand if you want adb.
+
 Android-x86 or CM-x86 ISO images use legacy BIOS boot and 800×600 graphics. `pocketdroid create "<name>"
 --version android-x86-4.4` (or `android-x86-9.0`, etc.) downloads the ISO once with SHA-256 check, boots the
-installer without a window and installs Android to the instance disk. All catalog entries install
+installer without a window and installs Android to the instance disk. These catalog entries install
 automatically: Bliss OS 14, 15, 16, Android-x86 1.6, 2.2, 3.2, 4.0, 4.3, 4.4, 5.1, 6.0, 7.1, 8.1, 9.0 and
 CM-x86 14.1 (tested on Linux KVM). After the automatic install, Pocketdroid keeps a **prebuilt image** of
 the installed disk in the local image cache (`cache/images/<version>/<arch>/prebuilt/`); new instances
@@ -143,8 +150,8 @@ does not match (for example on another QEMU or Windows), start the instance in a
 **Installation** in the BlissOS or Android-x86 boot menu and install it by hand. Old images have no automatic
 welcome-screen setup: finish the first screens once in the window and turn on USB debugging by hand. The
 **Experimental** entries (Android 1.6–4.3) may not boot or run modern apps. CM-x86 13.0 is not listed (only
-SHA-1 is published). Android 10 and 14–15 have no working image yet. We are looking for images for them:
-if you have one that works in QEMU, contact `GoboWasTaken` on Discord (D-047). Not in `v0.1.0`.
+SHA-1 is published). Android 10 and phone/tablet Android 14–15 still have no working image. We are looking
+for images for them: if you have one that works in QEMU, contact `GoboWasTaken` on Discord (D-047).
 
 ### Windows notes
 
@@ -175,9 +182,8 @@ The GUI shell:
   or deletes them (with a confirm prompt); finishes setup for an unfinished instance.
 - **Start with frame** runs the VM without a QEMU window and opens a phone/tablet/desktop frame with the live
   Android screen inside, like Android Studio's device frame (tap, drag, scroll and type in it). Closing the
-  frame keeps Android running; **Show screen** reopens it. It needs the new Phase 5 build and is not in
-  `v0.1.0` yet. From the CLI: `pocketdroid start "<name>" --framed` (the screen stream listens on
-  127.0.0.1 only).
+  frame keeps Android running; **Show screen** reopens it. From the CLI: `pocketdroid start "<name>"
+  --framed` (the screen stream listens on 127.0.0.1 only).
 - **Check PC** shows doctor checks with fix steps. **Settings** has theme, simple mode, large text and the data
   folder. **Help** explains the first run and the limits.
 
@@ -200,11 +206,12 @@ fix, a release GUI **Start** in window booted Android on the ROG (2026-12-18).
 Linux (`flutter build linux`) was built and launched on the DELL (2026-12-19), and Linux window mode booted
 to the LineageOS welcome screen. Phase 5 added the screen shape selector and the framed device viewer; the
 live VNC frame (720×1560) and phone automatic setup were verified on the DELL, and the Linux/Windows release
-builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. Apps and Add-ons
-pages, the tray icon, desktop notifications, per-app windows and the Pocketdroid Link card are in the working
-tree (not in `v0.1.0`). Old Android images (4.4–9.0, CM-x86 14.1 and experimental 1.6–4.0) are included in
-the working tree with the legacy BIOS + ISO path; automatic install was tested on Android-x86 4.4-r5 and
-9.0-r2 on Linux, and the other old entries are catalog-only. See [docs/STATUS.md](docs/STATUS.md).
+builds passed, but the framed viewer was not clicked through in a real desktop GUI yet. The Apps and
+Add-ons pages, the tray icon, desktop notifications, per-app windows and the Pocketdroid Link card are in
+release 1.0. Old Android images (4.4–9.0, CM-x86 14.1 and experimental 1.6–4.0) use the legacy BIOS + ISO
+path; automatic install was tested on Android-x86 4.4-r5 and 9.0-r2 on Linux, and the other old entries are
+catalog-only. LineageOS TV 21.0 is manual-install: the full install and first boot to the Android TV setup
+screen were tested on the ROG (WHPX). See [docs/STATUS.md](docs/STATUS.md).
 
 ## Plan in one minute
 

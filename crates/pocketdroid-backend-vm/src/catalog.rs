@@ -5,6 +5,8 @@
 //! - LineageOS `virtio_*` VM images (jqssun, GPL-3.0): UEFI + virtio disks, automatic setup.
 //! - Android-x86 / CM-x86 ISOs (archive.org copies of the Android-x86 project releases,
 //!   Apache-2.0): legacy BIOS + ISO install, manual setup.
+//! - LineageOS TV x86 (GPL-3.0): legacy BIOS ISO with the BlissOS graphical installer,
+//!   manual install in the window.
 
 use pocketdroid_core::backend::VersionInfo;
 
@@ -26,6 +28,10 @@ pub const CM_X86_LICENSE: &str = "Apache-2.0";
 pub const BLISS_OS_REPO: &str = "https://sourceforge.net/projects/blissos-x86/files/";
 pub const BLISS_OS_LICENSE: &str = "GPL-3.0";
 
+/// LineageOS TV x86 ISO releases hosted on SourceForge.
+pub const LINEAGE_TV_REPO: &str = "https://sourceforge.net/projects/lineageos-tv-x86/files/";
+pub const LINEAGE_TV_LICENSE: &str = "GPL-3.0";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     /// UEFI boot, two virtio qcow2 disks and UEFI variables inside a ZIP.
@@ -37,7 +43,7 @@ pub enum ImageKind {
 #[derive(Debug, Clone, Copy)]
 pub struct ImageAsset {
     pub version_id: &'static str,
-    /// Product family shown to the user: `LineageOS`, `Android-x86` or `CM-x86`.
+    /// Product family shown to the user: `LineageOS`, `LineageOS TV`, `Bliss OS`, `Android-x86` or `CM-x86`.
     pub family: &'static str,
     /// Release name inside the family, for example `24.0`, `4.4-r5` or `14.1-r5`.
     pub lineage: &'static str,
@@ -208,6 +214,29 @@ pub const IMAGES: &[ImageAsset] = &[
             "Android graphics use a virtio GPU at 1280x800 (the default screen shape)",
             "No automatic setup: Android boots to the lock screen; USB debugging is off by default",
             "No Google apps; archived image, no updates",
+        ],
+    },
+    ImageAsset {
+        version_id: "lineage-tv-21.0",
+        family: "LineageOS TV",
+        lineage: "21.0",
+        android: "14",
+        arch: "x86_64",
+        release_tag: "20260331-01-alpha",
+        released: "2026-03-31",
+        file_name: "lineage-21.0-20260331-UNOFFICIAL-x86_64_tv-signed.iso",
+        url: "https://sourceforge.net/projects/lineageos-tv-x86/files/lineage-21.0/x86_64_tv/lineage-21.0-20260331-UNOFFICIAL-x86_64_tv-signed.iso/download",
+        sha256: "29c44bb7bb0cb6531a11e3778377c985c4c96b881b2666fba3901e4c21d67bc2",
+        size: 2_630_580_224,
+        recommended: false,
+        experimental: false,
+        kind: ImageKind::LegacyIso,
+        notes: &[
+            "LineageOS TV 21.0 (Android 14) with the Android TV interface, 64-bit",
+            "Alpha community build; Google apps are not included",
+            "Installs by hand: start it in a window, pick Install LineageOS 21.0, open Install BlissOS, choose GRUB and Erase disk, then Install and Finish",
+            "After the install, start it again; Pocketdroid boots the installed disk",
+            "No automatic setup: turn on USB debugging by hand if you want adb",
         ],
     },
     ImageAsset {
@@ -520,6 +549,7 @@ pub fn versions_for_arch(arch: &str) -> Vec<VersionInfo> {
             let repo = match a.kind {
                 ImageKind::UefiQcow2Zip => IMAGE_REPO,
                 ImageKind::LegacyIso if a.family == "Bliss OS" => BLISS_OS_REPO,
+                ImageKind::LegacyIso if a.family == "LineageOS TV" => LINEAGE_TV_REPO,
                 ImageKind::LegacyIso if a.family == "CM-x86" => CM_X86_REPO,
                 ImageKind::LegacyIso if a.url.starts_with("https://sourceforge.net/") => {
                     ANDROID_X86_SOURCEFORGE_REPO
@@ -529,6 +559,7 @@ pub fn versions_for_arch(arch: &str) -> Vec<VersionInfo> {
             let license = match a.kind {
                 ImageKind::UefiQcow2Zip => IMAGE_LICENSE,
                 ImageKind::LegacyIso if a.family == "Bliss OS" => BLISS_OS_LICENSE,
+                ImageKind::LegacyIso if a.family == "LineageOS TV" => LINEAGE_TV_LICENSE,
                 ImageKind::LegacyIso if a.family == "CM-x86" => CM_X86_LICENSE,
                 ImageKind::LegacyIso => ANDROID_X86_LICENSE,
             };
@@ -598,6 +629,22 @@ mod tests {
         let lin = v.iter().find(|v| v.id == "lineage-24.0").unwrap();
         assert_eq!(lin.kind, "disk");
         assert!(lin.automatic_setup);
+    }
+
+    #[test]
+    fn lineageos_tv_entry_is_a_manual_legacy_iso() {
+        let a = find_image("lineage-tv-21.0", "x86_64").unwrap();
+        assert_eq!(a.family, "LineageOS TV");
+        assert_eq!(a.android, "14");
+        assert_eq!(a.kind, ImageKind::LegacyIso);
+        assert!(a.url.starts_with("https://sourceforge.net/projects/lineageos-tv-x86/"));
+        let v = versions_for_arch("x86_64");
+        let tv = v.iter().find(|v| v.id == "lineage-tv-21.0").unwrap();
+        assert_eq!(tv.label, "LineageOS TV 21.0 (Android 14)");
+        assert_eq!(tv.kind, "iso");
+        assert_eq!(tv.license, "GPL-3.0");
+        assert!(tv.source.contains("LineageOS TV") || tv.source.contains("lineageos-tv-x86"));
+        assert!(!tv.automatic_setup);
     }
 
     #[test]

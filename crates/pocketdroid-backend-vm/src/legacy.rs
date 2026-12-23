@@ -188,6 +188,17 @@ struct Flow {
     bliss: bool,
 }
 
+/// Name of the boot menu shown to the user for a legacy ISO.
+pub fn menu_name(version_id: &str) -> &'static str {
+    if version_id.starts_with("bliss-") {
+        "BlissOS"
+    } else if version_id.starts_with("lineage-tv-") {
+        "LineageOS TV"
+    } else {
+        "Android-x86"
+    }
+}
+
 fn flow_for(version_id: &str) -> Flow {
     if version_id.starts_with("bliss-") {
         return Flow {

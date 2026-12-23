@@ -9,6 +9,7 @@ architecture plans to use; nothing is bundled yet).
 | QEMU | VM backend | GPL-2.0 | Bundled or downloaded (TBD in Phase 3) | Source available from qemu.org |
 | LineageOS `virtio_x86_64` / `virtio_arm64only` images (jqssun/android-lineage-qemu releases) | Guest Android | GPL-3.0 (image may include other FOSS components) | Downloaded at instance creation, SHA-256 pinned | Third-party prebuilt official LineageOS VM target (user approved, D-019) |
 | Bliss OS 14/15/16 FOSS Generic ISOs (BlissLabs, SourceForge) | Guest Android (legacy BIOS) | GPL-3.0 (includes Apache-2.0 parts) | Downloaded at instance creation, SHA-256 pinned | Archived x86_64 images without Google apps |
+| LineageOS TV x86 21.0 ISO (LineageOS-TV-x86, SourceForge) | Guest Android TV (legacy BIOS) | GPL-3.0 (image may include other FOSS components) | Downloaded at instance creation, SHA-256 pinned | Alpha x86_64 Android 14 image without Google apps; manual install in the window |
 | Android SDK Platform-Tools (adb, fastboot) | ADB, fastboot, sideload | Android SDK License Agreement (proprietary) | Downloaded at runtime from dl.google.com, SHA-256 pinned | Not redistributable; not bundled |
 | scrcpy (client + server jar) | Per-app windows / streaming / recording | Apache-2.0 | Bundled or downloaded | Copyright Genymobile / Romain Vimont |
 | Magisk | Root add-on | GPL-3.0-or-later | Downloaded from GitHub releases, SHA-256 pinned | Optional add-on only |
