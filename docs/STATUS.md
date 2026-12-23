@@ -1177,7 +1177,11 @@ Goal: add TV images to the catalog without needing every Android version.
   deleted, the repository `GoboVR/pocketdroid` was made public, and release `v1.0.0` was published with the
   built Linux/Windows assets (tar.gz + sha256, ZIP + sha256, `Pocketdroid-Setup.exe`), each with the signed
   Link APK bundled. The LineageOS TV additions (D-048) and the WHPX CPU fix (D-036 update) are in that
-  release. Nothing of the 1.0 checklist is left.
+  release. The assets were rebuilt from `b6e84bb` on 2026-12-23 (Linux bundle on DELL, Windows ZIP +
+  `Pocketdroid-Setup.exe` on ROG) because the first upload was built before the TV entry; the extracted CLI
+  binaries contain `lineage-tv-21.0` and `EPYC`. SHA-256: Linux tar.gz `5f7e3a61…7c03`, Windows ZIP
+  `694f2e09…25de`, `Pocketdroid-Setup.exe` `7b9c0061…c447`; all download links answered 200. Nothing of the
+  1.0 checklist is left.
 - **Scope lowered (D-047, user decisions 2026-12-21):** these wait after 1.0 and are not 1.0 blockers:
   - **macOS:** not needed and probably never made. The README says macOS is not supported and no macOS build
     is planned; it tells people with a Mac that they can work on macOS and send changes.
